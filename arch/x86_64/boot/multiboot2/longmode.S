@@ -21,6 +21,9 @@
 .set PDPT_INDEX, (KERNEL_VMA >> 30) & 0x1FF
 .set PD_INDEX, (KERNEL_VMA >> 21) & 0x1FF
 
+.set DIRECT_PML4_INDEX, (DOOM_OS_DIRECT_MAP_BASE >> 39) & 0x1FF
+.set DIRECT_PDPT_INDEX, (DOOM_OS_DIRECT_MAP_BASE >> 30) & 0x1FF
+
 /*
  * The early directories use 2 MiB entries, so the mapped size decides how many to write.
  * Expressed as shifts because '/' is a comment character for the x86 assembler - written as a
@@ -40,6 +43,11 @@
 /* fill_early_page_directory maps the whole directory from its first entry. */
 .if PD_INDEX != 0
 .error "KERNEL_VMA must be 1 GiB aligned"
+.endif
+
+/* The direct map's first slot reuses pdpt_low, which maps from its first entry. */
+.if DIRECT_PDPT_INDEX != 0 || DIRECT_PML4_INDEX == PML4_INDEX || DIRECT_PML4_INDEX == 0
+.error "DOOM_OS_DIRECT_MAP_BASE must own a PML4 slot of its own"
 .endif
 
 .set GDT64_KERNEL_CODE, 0x08
@@ -128,6 +136,15 @@ setup_boot_page_tables:
     orl $(PAGE_PRESENT | PAGE_WRITE), %eax
     movl %eax, pdpt_low
     movl $0, pdpt_low + 4
+
+    /*
+     * Direct map alias:
+     *   pml4[DIRECT_PML4_INDEX] -> pdpt_low
+     */
+    movl $pdpt_low, %eax
+    orl $(PAGE_PRESENT | PAGE_WRITE), %eax
+    movl %eax, pml4_table + DIRECT_PML4_INDEX * 8
+    movl $0, pml4_table + DIRECT_PML4_INDEX * 8 + 4
 
     /*
      * Higher-half map:

@@ -10,8 +10,8 @@
 #include "kernel/core/result.hpp"
 #include "kernel/core/types.hpp"
 #include "kernel/init/component.hpp"
+#include "kernel/mm/memblock.hpp"
 #include "kernel/mm/page.hpp"
-#include "kernel/mm/pmm.hpp"
 
 extern "C" char kernel_physical_start[];
 extern "C" char kernel_physical_end[];
@@ -23,15 +23,17 @@ using kernel::core::uptr;
 using kernel::mm::mm_error;
 
 inline constexpr vaddr_t DIRECT_MAP_BASE = DOOM_OS_DIRECT_MAP_BASE;
-inline constexpr u64     DIRECT_MAP_SIZE = DOOM_OS_MAX_PHYSICAL_MEMORY;
+inline constexpr u64     DIRECT_MAP_SIZE = DOOM_OS_DIRECT_MAP_SIZE;
 inline constexpr vaddr_t MMIO_MAP_BASE = DOOM_OS_MMIO_MAP_BASE;
 inline constexpr u64     MMIO_MAP_SIZE = DOOM_OS_MMIO_MAP_SIZE;
 inline constexpr vaddr_t VMALLOC_BASE = DOOM_OS_VMALLOC_BASE;
 inline constexpr u64     VMALLOC_SIZE = DOOM_OS_VMALLOC_SIZE;
 
+[[nodiscard]] paddr_t direct_map_end();
+
 [[nodiscard]] inline void *phy_to_vrt(paddr_t phys)
 {
-    return phys < DIRECT_MAP_SIZE ? (DIRECT_MAP_BASE + phys) as(void *) : nullptr;
+    return phys < direct_map_end() ? (DIRECT_MAP_BASE + phys) as(void *) : nullptr;
 }
 
 struct kernel_env {
@@ -40,26 +42,8 @@ struct kernel_env {
         return (DIRECT_MAP_BASE + phys) as(u64 *);
     }
 
-    [[nodiscard]] static Result<paddr_t, mm_error> alloc_table()
-    {
-        return kernel::mm::pmm::alloc().map([](paddr_t phys) {
-            u64 *table = at(phys);
-
-            for (usize i = 0; i < paging::ENTRIES; ++i)
-                table[i] = 0;
-
-            return phys;
-        });
-    }
-
-    static void free_table(paddr_t phys)
-    {
-        const auto image_first = kernel_physical_start as(uptr);
-        const auto image_end = kernel_physical_end as(uptr);
-
-        if (phys < image_first || phys >= image_end)
-            kernel::mm::pmm::free(page_size::SIZE_4K, phys);
-    }
+    [[nodiscard]] static Result<paddr_t, mm_error> alloc_table();
+    static void free_table(paddr_t phys);
 
     static void replace(u64 &slot, u64 entry, vaddr_t va)
     {
@@ -80,7 +64,7 @@ using address_space = kernel::arch::common::mmu::radix_tree<paging, kernel_env>;
 
 struct component : kernel::init::component<
                        component, kernel::init::no_resource, kernel::boot::boot_info::component,
-                       kernel::mm::pmm::component> {
+                       kernel::mm::memblock::component> {
     static constexpr auto *name = "MMU";
 
     static kernel::init::init_result init_kernel_space();

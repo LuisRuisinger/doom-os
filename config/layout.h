@@ -18,11 +18,14 @@
 
 /*
  * Permanent physical direct map. Physical address P is reachable at
- * DOOM_OS_DIRECT_MAP_BASE + P once the VMM switches away from the early boot tables.
+ * DOOM_OS_DIRECT_MAP_BASE + P. The early boot tables alias its first DOOM_OS_EARLY_MAP_SIZE, so
+ * that part is reachable before the MMU switches tables as well. Memory above
+ * DOOM_OS_DIRECT_MAP_SIZE is never handed out.
  *
- * The base is 512 GiB aligned so a single PML4 slot owns the whole region.
+ * Every region below is 512 GiB aligned so whole PML4 slots own it.
  */
 #define DOOM_OS_DIRECT_MAP_BASE 0xffff800000000000
+#define DOOM_OS_DIRECT_MAP_SIZE 0x400000000000
 
 /*
  * Permanent MMIO window. A device aperture at physical address P is reachable at
@@ -33,26 +36,23 @@
  * cached alias; this is the alias those apertures do get, with the cache disabled.
  *
  * It needs no allocator for the same reason the direct map does not: base + P is injective, so two
- * devices cannot collide and mapping one twice yields the same address. Unlike the direct map it
- * carries no static tables - nothing is mapped until asked for, and the levels are allocated then.
- *
- * The base is 512 GiB aligned so a single PML4 slot owns the window, and it is the slot after the
- * direct map's.
+ * devices cannot collide and mapping one twice yields the same address. Unlike the direct map,
+ * nothing is mapped until asked for, and the levels are allocated then.
  */
-#define DOOM_OS_MMIO_MAP_BASE 0xffff808000000000
+#define DOOM_OS_MMIO_MAP_BASE 0xffffc00000000000
 
 /*
  * The highest physical address map_mmio will accept an aperture at. A bound on requests rather
  * than a reservation: the window costs nothing until a page in it is mapped.
  */
-#define DOOM_OS_MMIO_MAP_SIZE 0x8000000000
+#define DOOM_OS_MMIO_MAP_SIZE 0x200000000000
 
 /*
  * Kernel virtual allocations. vmm::alloc hands out ranges from here, each backed by frames taken
  * from the PMM one at a time, so an allocation is contiguous in this window but never needs to be
- * contiguous physically. 512 GiB aligned so a single PML4 slot owns it.
+ * contiguous physically.
  */
-#define DOOM_OS_VMALLOC_BASE 0xffffc00000000000
+#define DOOM_OS_VMALLOC_BASE 0xffffe00000000000
 #define DOOM_OS_VMALLOC_SIZE 0x8000000000
 
 /*
@@ -60,17 +60,5 @@
  * of 2 MiB entries, so this caps at 1 GiB. The linker script asserts the kernel image fits.
  */
 #define DOOM_OS_EARLY_MAP_SIZE 0x40000000
-
-/*
- * The most physical memory the frame allocator will manage. Its bitmaps are statically sized
- * from this and live in .bss, which is why it is a ceiling rather than a discovered value:
- * raising it costs roughly 1 bit per 4 KiB frame, so 16 GiB costs about 520 KiB of kernel
- * image. Memory beyond it is reported and ignored, never handed out.
- *
- * The linker script asserts the kernel image fits DOOM_OS_EARLY_MAP_SIZE, so the two are
- * related: a ceiling large enough to push .bss past 1 GiB fails the build rather than
- * silently producing a kernel the early page tables cannot map.
- */
-#define DOOM_OS_MAX_PHYSICAL_MEMORY 0x400000000
 
 #endif /* DOOM_OS_CONFIG_LAYOUT_H_ */
