@@ -4,8 +4,8 @@
 // Kernel files
 // =================================================================================================
 
+#include "kernel/boot/splash.hpp"
 #include "kernel/debug/kpanic.hpp"
-#include "kernel/debug/kprint.hpp"
 #include "kernel/init/init.hpp"
 #include "platform/platform.hpp"
 
@@ -16,7 +16,7 @@ namespace kernel {
 void kernel_main()
 {
     kernel::init::run_init_graph_silent<kernel::platform::early_boot_roots>();
-    KPRINTLN("KERNEL BOOT");
+    kernel::boot::splash::show();
 
     kernel::init::run_init_graph_or_halt<kernel::platform::platform_roots>();
 
