@@ -1,0 +1,29 @@
+# .c/.h are C here (C++ is .cpp/.hpp), but build/compile_commands.json holds only C++ entries.
+# clangd then borrows a neighbouring x86_64-elf-g++ command for these files, and g++ driver mode
+# parses them as C++ (-x c++ / -x c++-header -std=c++20), so clang-tidy's modernize-* fire on C.
+If:
+  PathMatch: .*\.c
+CompileFlags:
+  Remove: [-x, -std=*]
+  Add: [-xc]
+---
+If:
+  PathMatch: .*\.h
+CompileFlags:
+  Remove: [-x, -std=*]
+  Add: [-xc-header]
+---
+# clangd ignores .clang-tidy's ExtraArgsBefore, so its flags are repeated here (see the comment
+# there): clang finds no GCC install for x86_64-elf, hence no libstdc++ headers without these.
+# C++ only - libstdc++'s <stdlib.h>/<math.h> wrappers would break the C files above.
+If:
+  PathMatch: .*\.(cpp|hpp|inc)
+CompileFlags:
+  Add:
+    - -isystem/opt/cross/x86_64-elf/include/c++/current
+    - -isystem/opt/cross/x86_64-elf/include/c++/current/x86_64-elf
+    - -fbracket-depth=1024
+    - -Xclang
+    - -target-feature
+    - -Xclang
+    - +x87

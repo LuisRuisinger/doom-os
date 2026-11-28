@@ -37,5 +37,24 @@
       "name": "debug",
       "configurePreset": "debug"
     }
+  ],
+  "testPresets": [
+    {
+      "name": "proofs",
+      "displayName": "ESBMC proofs",
+      "description": "Every KPROOF harness in the kernel sources",
+      "configurePreset": "default",
+      "filter": {
+        "include": {
+          "label": "proof"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
   ]
 }

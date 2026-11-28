@@ -18,7 +18,7 @@ project(DoomOS
         LANGUAGES C CXX ASM)
 
 set(DOOM_OS_ROOT ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "DoomOS source root")
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -367,6 +367,103 @@ add_custom_command(
         VERBATIM)
 
 add_custom_target(iso ALL DEPENDS ${DOOM_OS_ISO})
+
+# =================================================================================================
+# Proofs
+#
+# Every KPROOF(name, unwind) in a kernel source is an ESBMC harness. CTest discovers them on each run
+# and checks each one with the include paths and defines of its source's compile command.
+# ctest --preset proofs
+# =================================================================================================
+
+find_program(DOOM_OS_ESBMC esbmc)
+
+if(DOOM_OS_ESBMC)
+    enable_testing()
+
+    # ESBMC's clang does not know the cross compiler's libstdc++
+    set(DOOM_OS_PROOF_LIBSTDCXX ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+    list(FILTER DOOM_OS_PROOF_LIBSTDCXX INCLUDE REGEX "/c\\+\\+/")
+
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/proofs.cmake CONTENT [==[
+set(root [[@DOOM_OS_ROOT@]])
+set(esbmc [[@DOOM_OS_ESBMC@]])
+set(sources [[@KERNEL_CXX_SOURCES@]])
+set(libstdcxx [[@DOOM_OS_PROOF_LIBSTDCXX@]])
+
+file(READ [[@CMAKE_BINARY_DIR@/compile_commands.json]] database)
+string(JSON entries LENGTH "${database}")
+math(EXPR last "${entries} - 1")
+
+foreach(source IN LISTS sources)
+    file(STRINGS "${source}" proofs REGEX "^KPROOF\\([A-Za-z0-9_]+, *[0-9]+\\)")
+
+    if(NOT proofs)
+        continue()
+    endif()
+
+    set(command "")
+
+    foreach(i RANGE ${last})
+        string(JSON file GET "${database}" ${i} file)
+
+        if(file STREQUAL source)
+            string(JSON command GET "${database}" ${i} command)
+            string(JSON directory GET "${database}" ${i} directory)
+            break()
+        endif()
+    endforeach()
+
+    if(NOT command)
+        message(FATAL_ERROR "proofs: no compile command for ${source}")
+    endif()
+
+    separate_arguments(command UNIX_COMMAND "${command}")
+
+    # ESBMC has no model for __builtin_popcountg and the other generic builtins libstdc++ prefers
+    set(frontend -D DOOM_OS_VERIFY -D _GLIBCXX_DO_NOT_USE_BUILTIN_TRAITS --no-abstracted-cpp-includes)
+    set(isystem FALSE)
+
+    foreach(dir IN LISTS libstdcxx)
+        list(APPEND frontend -I "${dir}")
+    endforeach()
+
+    foreach(arg IN LISTS command)
+        if(isystem)
+            list(APPEND frontend -I "${arg}")
+            set(isystem FALSE)
+        elseif(arg STREQUAL "-isystem")
+            set(isystem TRUE)
+        elseif(arg MATCHES "^-([ID])(.+)$")
+            list(APPEND frontend -${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
+        elseif(arg MATCHES "^-std=(.+)$")
+            list(APPEND frontend --std "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+
+    file(RELATIVE_PATH unit "${root}" "${source}")
+    string(REGEX REPLACE "\\.cpp$" "" unit "${unit}")
+
+    foreach(proof IN LISTS proofs)
+        string(REGEX REPLACE "^KPROOF\\(([A-Za-z0-9_]+), *([0-9]+)\\).*" "\\1;\\2" proof "${proof}")
+        list(GET proof 0 name)
+        list(GET proof 1 unwind)
+
+        add_test(${unit}:${name} "${esbmc}" "${source}" ${frontend}
+                --function doom_os_proof_${name}
+                --unwind ${unwind}
+                --overflow-check
+                --unsigned-overflow-check
+                --ub-shift-check)
+        set_tests_properties(${unit}:${name} PROPERTIES WORKING_DIRECTORY "${directory}" LABELS proof)
+    endforeach()
+endforeach()
+]==] @ONLY)
+
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${CMAKE_BINARY_DIR}/proofs.cmake)
+else()
+    message(STATUS "esbmc not found, proofs disabled")
+endif()
 
 # =================================================================================================
 # Developer targets

@@ -1,0 +1,9 @@
+[default_config]
+assembler = "gas"
+instruction_set = "x86/x86-64"
+
+# Diagnostics use the .S commands in build/compile_commands.json. The image has no host gcc or
+# clang for the fallback, which would only fail on files without an entry, like entry.inc.
+[default_config.opts]
+diagnostics = true
+default_diagnostics = false
