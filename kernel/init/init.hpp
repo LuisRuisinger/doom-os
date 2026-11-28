@@ -10,56 +10,72 @@ namespace kernel::init {
 
 struct default_init_logger {
     template <typename Component, typename Backing>
+    void begin(Backing &backing)
+    {
+        if constexpr (requires { backing.logical_id; })
+            KPRINTLN("[init][core {}] {}", backing.logical_id, Component::name);
+        else
+            KPRINTLN("[init] {}", Component::name);
+    }
+
+    template <typename Component, typename Backing>
+    void ok(Backing &backing)
+    {
+        if constexpr (requires { backing.logical_id; })
+            KPRINTLN("[init][core {}] {}: OK", backing.logical_id, Component::name);
+        else
+            KPRINTLN("[init] {}: OK", Component::name);
+    }
+
+    template <typename Component, typename Backing>
+    void fail(Backing &backing, init_error error)
+    {
+        if constexpr (requires { backing.logical_id; })
+            KPRINTLN("[init][core {}] {}: FAIL ({})", backing.logical_id, Component::name, error);
+        else
+            KPRINTLN("[init] {}: FAIL ({})", Component::name, error);
+    }
+};
+
+struct silent_init_logger {
+    template <typename Component, typename Backing>
     void begin(Backing & /*unused*/)
     {
-        KPRINTLN("[init] {}", Component::name);
     }
 
     template <typename Component, typename Backing>
     void ok(Backing & /*unused*/)
     {
-        KPRINTLN("[init] {}: OK", Component::name);
     }
 
     template <typename Component, typename Backing>
-    void fail(Backing & /*unused*/, init_error error)
+    void fail(Backing & /*unused*/, init_error /*unused*/)
     {
-        KPRINTLN("[init] {}: FAIL ({})", Component::name, error);
     }
 };
 
-template <typename Roots, typename Backing, typename Logger>
-bool run_init_graph(Backing &backing, Logger &logger)
+template <typename Roots, typename Core = no_context>
+bool run_init_graph_silent(Core core = {})
 {
-    return detail::init_graph<Roots>::run_logged(backing, logger);
+    silent_init_logger logger{};
+    return detail::init_graph<Roots>::run(core, logger);
 }
 
-template <typename Roots, typename SatisfiedRoots, typename Backing, typename Logger>
-bool run_init_graph_after(Backing &backing, Logger &logger)
-{
-    return detail::init_graph_after<Roots, SatisfiedRoots>::run_logged(backing, logger);
-}
-
-template <typename Roots, typename Backing = no_context>
-bool run_init_graph_silent(Backing &backing = no_backing)
-{
-    return detail::init_graph<Roots>::run_silent(backing);
-}
-
-template <typename Roots, typename SatisfiedRoots, typename Backing = no_context>
-bool run_init_graph_after_silent(Backing &backing = no_backing)
-{
-    return detail::init_graph_after<Roots, SatisfiedRoots>::run_silent(backing);
-}
-
-template <typename Roots, typename Backing = no_context>
-void run_init_graph_or_halt(Backing &backing = no_backing)
+template <typename Roots, typename Core = no_context>
+void run_init_graph_or_halt(Core core = {})
 {
     default_init_logger logger{};
-    if (run_init_graph<Roots>(backing, logger))
+    if (detail::init_graph<Roots>::run(core, logger))
         return;
 
     arch::x86_64::cpu::halt();
+}
+
+template <typename Roots, typename Core>
+bool run_core_graph(Core core)
+{
+    default_init_logger logger{};
+    return detail::init_graph<Roots>::run_core(core, logger);
 }
 
 }  // namespace kernel::init

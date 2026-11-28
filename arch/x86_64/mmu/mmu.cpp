@@ -52,6 +52,7 @@ extern "C" char __text_end[];
 extern "C" char __rodata_start[];
 extern "C" char __rodata_end[];
 extern "C" char __data_rel_ro_start[];
+extern "C" char boot_stack_guard[];
 
 [[nodiscard]] paddr_t image_phys(const void *address)
 {
@@ -169,6 +170,8 @@ void fill_2m(table &pd, vaddr_t va, paddr_t pa, u64 length, page_prot prot)
 
     if (window_last > image_last)
         KTRY(space.unmap_range(image_last, window_last - image_last, page_size::SIZE_4K));
+
+    KTRY(space.unmap_range(symbol(boot_stack_guard), PAGE_4K, page_size::SIZE_4K));
 
     return Ok();
 }

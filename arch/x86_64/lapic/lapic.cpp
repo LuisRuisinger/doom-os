@@ -1,7 +1,6 @@
 
 #include "arch/x86_64/lapic/lapic.hpp"
 
-#include "arch/x86_64/core_init.hpp"
 #include "kernel/acpi/madt.hpp"
 #include "kernel/core/cast.hpp"
 #include "kernel/mm/page.hpp"
@@ -27,19 +26,7 @@ kernel::init::init_result component::init_lapic()
 {
     const auto &madt = kernel::acpi::get_madt_info();
 
-    kernel::init::init_result lapic_init = lapic::init(madt.lapic_address);
-    if (lapic_init.is_err())
-        return lapic_init;
-
-    if (!kernel::arch::x86_64::core_init::init_late_bsp())
-        return kernel::core::Err(kernel::init::init_error::UNSPECIFIED);
-
-    return kernel::core::Ok();
-}
-
-bool is_ready()
-{
-    return m_lapic_base_vaddr != 0;
+    return lapic::init(madt.lapic_address);
 }
 
 kernel::init::init_result init(paddr_t lapic_base_address)

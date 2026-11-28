@@ -88,23 +88,6 @@ inline void write_msr(u32 msr, u64 value)
     asm volatile("wrmsr" : : "c"(msr), "a"(value as(u32)), "d"((value >> 32) as(u32)) : "memory");
 }
 
-struct cpuid_result {
-    u32 eax;
-    u32 ebx;
-    u32 ecx;
-    u32 edx;
-};
-
-[[nodiscard]] inline cpuid_result cpuid(u32 leaf, u32 subleaf = 0)
-{
-    cpuid_result result;
-    asm volatile("cpuid"
-                 : "=a"(result.eax), "=b"(result.ebx), "=c"(result.ecx), "=d"(result.edx)
-                 : "a"(leaf), "c"(subleaf));
-
-    return result;
-}
-
 }  // namespace kernel::arch::x86_64::cpu
 
 #endif  // DOOM_OS_ARCH_X86_64_CPU_REGISTERS_HPP_

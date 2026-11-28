@@ -5,7 +5,7 @@
 
 namespace kernel::arch::x86_64::cpu {
 
-void enable_sse()
+kernel::init::init_result fpu_component::init_fpu()
 {
     u64 cr0 = read_cr0();
 
@@ -17,6 +17,8 @@ void enable_sse()
     write_cr4(read_cr4() | CR4_OS_FXSR | CR4_OS_XMM_EXCEPT);
 
     asm volatile("fninit" ::: "memory");
+
+    return kernel::core::Ok();
 }
 
 }  // namespace kernel::arch::x86_64::cpu

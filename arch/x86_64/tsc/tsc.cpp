@@ -56,12 +56,6 @@ void clock::delay_us(u64 ms) const
         cpu::relax();
 }
 
-clock &component::instance()
-{
-    static constinit clock instance{};
-    return instance;
-}
-
 kernel::init::init_result component::calibrate(clock &result)
 {
     u64 best = std::numeric_limits<u64>::max();

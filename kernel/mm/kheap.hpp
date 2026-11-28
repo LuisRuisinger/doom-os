@@ -35,6 +35,7 @@ class allocator {
     template <typename>
     friend class allocator;
     friend struct component;
+    friend class kernel::init::global_slot<component>;
 
 public:
     using value_type = T;
@@ -66,6 +67,7 @@ public:
 
 struct component
     : kernel::init::component<component, allocator<std::byte>, kernel::mm::vmm::component> {
+    using scope = kernel::init::global;
     static constexpr auto *name = "KHEAP";
 
     static kernel::init::init_result init_heap();
@@ -75,21 +77,8 @@ struct component
     {
         return init_heap();
     }
-
-private:
-    static allocator<std::byte> &root();
-
-    friend struct kernel::init::resource_binding<component, kernel::init::no_context>;
 };
 
 }  // namespace kernel::mm::kheap
-
-template <>
-struct kernel::init::resource_binding<kernel::mm::kheap::component, kernel::init::no_context> {
-    static kernel::mm::kheap::allocator<std::byte> &get(no_context & /*unused*/)
-    {
-        return kernel::mm::kheap::component::root();
-    }
-};
 
 #endif  // DOOM_OS_KERNEL_MM_KHEAP_HPP_

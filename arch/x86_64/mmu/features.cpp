@@ -1,5 +1,6 @@
 #include "arch/x86_64/mmu/features.hpp"
 
+#include "arch/x86_64/cpu/cpu.hpp"
 #include "arch/x86_64/cpu/registers.hpp"
 
 namespace kernel::arch::x86_64::mmu {

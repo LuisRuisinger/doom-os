@@ -18,9 +18,8 @@ void kernel_main()
     kernel::init::run_init_graph_silent<kernel::platform::early_boot_roots>();
     kernel::boot::splash::show();
 
-    kernel::init::run_init_graph_or_halt<kernel::platform::platform_roots>();
-
-    kernel::init::run_init_graph_or_halt<kernel::platform::boot_roots>();
+    kernel::init::run_init_graph_or_halt<kernel::platform::boot_roots>(
+        kernel::platform::bsp_core());
 
     doom_os_start_application();
 

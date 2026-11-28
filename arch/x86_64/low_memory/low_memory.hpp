@@ -21,6 +21,7 @@ struct real_mode_area {
 
 struct component
     : kernel::init::component<component, real_mode_area, kernel::mm::memblock::component> {
+    using scope = kernel::init::global;
     static constexpr auto *name = "LOW_MEMORY";
 
     static kernel::init::init_result init_low_memory(real_mode_area &area);
@@ -30,22 +31,8 @@ struct component
     {
         return init_low_memory(own(view));
     }
-
-private:
-    static real_mode_area &area();
-
-    friend struct kernel::init::resource_binding<component, kernel::init::no_context>;
 };
 
 }  // namespace kernel::arch::x86_64::low_memory
-
-template <>
-struct kernel::init::resource_binding<
-    kernel::arch::x86_64::low_memory::component, kernel::init::no_context> {
-    static kernel::arch::x86_64::low_memory::real_mode_area &get(no_context & /*unused*/)
-    {
-        return kernel::arch::x86_64::low_memory::component::area();
-    }
-};
 
 #endif  // DOOM_OS_ARCH_X86_64_LOW_MEMORY_LOW_MEMORY_HPP_

@@ -8,7 +8,7 @@
 
 namespace kernel::arch::x86_64::exceptions {
 
-struct core_component;
+struct component;
 
 }  // namespace kernel::arch::x86_64::exceptions
 
@@ -71,21 +71,33 @@ public:
     void load() const;
 };
 
-struct core_component : kernel::init::component<
-                            core_component, table, kernel::arch::x86_64::gdt::core_component,
-                            kernel::arch::x86_64::exceptions::core_component> {
+struct component
+    : kernel::init::component<component, table, kernel::arch::x86_64::exceptions::component> {
+    using scope = kernel::init::global;
     static constexpr auto *name = "IDT";
 
     template <typename View>
     static kernel::init::init_result init(View view)
     {
-        table &self = own(view);
+        own(view).init(
+            dep<kernel::arch::x86_64::exceptions::component>(view),
+            kernel::arch::x86_64::gdt::table::kernel_code_selector());
 
-        self.init(
-            dep<kernel::arch::x86_64::exceptions::core_component>(view),
-            dep<kernel::arch::x86_64::gdt::core_component>(view).kernel_code_selector());
-        self.load();
+        return kernel::core::Ok();
+    }
+};
 
+struct core_component
+    : kernel::init::component<
+          core_component, kernel::init::no_resource, kernel::arch::x86_64::idt::component,
+          kernel::arch::x86_64::gdt::core_component> {
+    using scope = kernel::init::per_core;
+    static constexpr auto *name = "IDT_CORE";
+
+    template <typename View>
+    static kernel::init::init_result init(View view)
+    {
+        dep<kernel::arch::x86_64::idt::component>(view).load();
         return kernel::core::Ok();
     }
 };

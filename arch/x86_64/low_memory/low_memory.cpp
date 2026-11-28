@@ -4,12 +4,6 @@ namespace kernel::arch::x86_64::low_memory {
 
 using kernel::init::init_error;
 
-real_mode_area &component::area()
-{
-    static constinit real_mode_area instance{};
-    return instance;
-}
-
 kernel::init::init_result component::init_low_memory(real_mode_area &area)
 {
     const auto base = kernel::mm::memblock::alloc(

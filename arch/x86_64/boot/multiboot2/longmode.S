@@ -271,7 +271,7 @@ gdt64_pointer32:
     .long gdt64
 
 // =================================================================================================
-// Temporary page tables and stack
+// Temporary page tables
 // =================================================================================================
 
 .section .boot.bss, "aw", @nobits
@@ -295,12 +295,3 @@ pdpt_high:
 .align 4096
 pd_high:
     .skip 4096
-
-.section .bss, "aw", @nobits
-
-.align 16
-boot_stack_bottom:
-    .skip 16384
-
-.align 16
-boot_stack_top:

@@ -142,12 +142,6 @@ void heap_access::deallocate(void *ptr)
     deallocate_unchecked(ptr);
 }
 
-allocator<std::byte> &component::root()
-{
-    static constinit allocator<std::byte> instance{};
-    return instance;
-}
-
 kernel::init::init_result component::init_heap()
 {
     m_heap_ready = true;
