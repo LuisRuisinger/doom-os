@@ -1,17 +1,59 @@
 #ifndef DOOM_OS_KERNEL_CORE_UTILS_STRING_HPP_
 #define DOOM_OS_KERNEL_CORE_UTILS_STRING_HPP_
 
+// =================================================================================================
+// Standard library
+// =================================================================================================
+
+#include <algorithm>
+#include <concepts>
 #include <limits>
 
+// =================================================================================================
+// Kernel files
+// =================================================================================================
+
+#include "kernel/core/result.hpp"
 #include "kernel/core/types.hpp"
+#include "kernel/core/utils/allocator.hpp"
+#include "kernel/core/utils/vector.hpp"
 
 namespace kernel::core::utils {
 
-template <usize N>
-struct fixed_string {
-    static_assert(N > 0, "a fixed_string cannot be empty");
+// Keeps a '\0' after the last character whenever it is non-empty.
+template <typename Alloc>
+class string {
+    static_assert(std::same_as<typename Alloc::value_type, char>, "a string allocates chars");
 
+    vector<char, Alloc> m_chars;
+
+    [[nodiscard]] static constexpr usize bounded_length(const char *text, usize count)
+    {
+        usize len = 0;
+        while (len < count && text[len] != '\0')
+            ++len;
+
+        return len;
+    }
+
+    [[nodiscard]] Result<void, alloc_error> fit(usize length)
+    {
+        const usize needed = length + 1;
+        if (length == 0 || needed <= m_chars.capacity())
+            return Ok();
+
+        return m_chars.reserve(std::max(needed, m_chars.capacity() * 2));
+    }
+
+    constexpr void terminate()
+    {
+        if (!m_chars.empty())
+            m_chars.data()[m_chars.size()] = '\0';
+    }
+
+public:
     using value_type = char;
+    using allocator_type = Alloc;
     using size_type = usize;
     using reference = char &;
     using const_reference = const char &;
@@ -20,224 +62,187 @@ struct fixed_string {
     using iterator = char *;
     using const_iterator = const char *;
 
-    static constexpr usize CAPACITY = N;
     static constexpr usize NPOS = std::numeric_limits<usize>::max();
 
-    char  m_data[N + 1];
-    usize m_size;
+    constexpr string() = default;
 
-    constexpr fixed_string()
-        : m_data{},
-          m_size(0)
+    explicit constexpr string(const Alloc &alloc)
+        requires(!inline_storage<Alloc>)
+        : m_chars(alloc)
     {
     }
 
-    constexpr fixed_string(const char *text)
-        : fixed_string()
+    [[nodiscard, gnu::always_inline]] constexpr usize capacity() const
     {
-        assign(text);
-    }
-
-    constexpr fixed_string(const char *text, usize count)
-        : fixed_string()
-    {
-        assign(text, count);
-    }
-
-    template <usize M>
-    constexpr fixed_string(const fixed_string<M> &other)
-        : fixed_string()
-    {
-        assign(other);
-    }
-
-    [[nodiscard, gnu::always_inline]] static constexpr usize capacity()
-    {
-        return N;
-    }
-
-    [[nodiscard, gnu::always_inline]] static constexpr usize max_size()
-    {
-        return N;
+        const usize slots = m_chars.capacity();
+        return slots == 0 ? 0 : slots - 1;
     }
 
     [[nodiscard, gnu::always_inline]] constexpr usize size() const
     {
-        return m_size;
+        return m_chars.size();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr usize length() const
     {
-        return m_size;
+        return m_chars.size();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr bool empty() const
     {
-        return m_size == 0;
-    }
-
-    [[nodiscard, gnu::always_inline]] constexpr bool full() const
-    {
-        return m_size == N;
+        return m_chars.empty();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char *data()
     {
-        return m_data;
+        return m_chars.data();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char *data() const
     {
-        return m_data;
+        return m_chars.data();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char *c_str() const
     {
-        return m_data;
+        return m_chars.empty() ? "" : m_chars.data();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char &operator[](usize index)
     {
-        return m_data[index];
+        return m_chars[index];
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char &operator[](usize index) const
     {
-        return m_data[index];
+        return m_chars[index];
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char &front()
     {
-        return m_data[0];
+        return m_chars.front();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char &front() const
     {
-        return m_data[0];
+        return m_chars.front();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char &back()
     {
-        return m_data[m_size - 1];
+        return m_chars.back();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char &back() const
     {
-        return m_data[m_size - 1];
+        return m_chars.back();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char *begin()
     {
-        return m_data;
+        return m_chars.begin();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char *begin() const
     {
-        return m_data;
+        return m_chars.begin();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr char *end()
     {
-        return m_data + m_size;
+        return m_chars.end();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr const char *end() const
     {
-        return m_data + m_size;
+        return m_chars.end();
     }
 
-    [[gnu::always_inline]] constexpr void clear()
+    [[nodiscard]] Result<void, alloc_error> reserve(usize count)
     {
-        m_size = 0;
-        m_data[0] = '\0';
+        return m_chars.reserve(count + 1);
     }
 
-    constexpr fixed_string &assign(const char *text, usize count)
+    constexpr void clear()
     {
-        m_size = 0;
-
-        return append(text, count);
+        m_chars.clear();
     }
 
-    [[gnu::always_inline]] constexpr fixed_string &assign(const char *text)
+    // Copies at most count characters and stops early at a '\0'.
+    [[nodiscard]] Result<void, alloc_error> append(const char *text, usize count)
     {
-        return assign(text, text == nullptr ? 0 : NPOS);
+        const usize length = bounded_length(text, count);
+
+        KTRY(fit(size() + length));
+        KTRY(m_chars.append(text, length));
+
+        terminate();
+        return Ok();
     }
 
-    template <usize M>
-    [[gnu::always_inline]] constexpr fixed_string &assign(const fixed_string<M> &other)
-    {
-        return assign(other.data(), other.size());
-    }
-
-    constexpr fixed_string &append(const char *text, usize count)
-    {
-        for (usize i = 0; i < count && m_size < N && text[i] != '\0'; ++i)
-            m_data[m_size++] = text[i];
-
-        m_data[m_size] = '\0';
-
-        return *this;
-    }
-
-    [[gnu::always_inline]] constexpr fixed_string &append(const char *text)
+    [[nodiscard]] Result<void, alloc_error> append(const char *text)
     {
         return append(text, text == nullptr ? 0 : NPOS);
     }
 
-    template <usize M>
-    [[gnu::always_inline]] constexpr fixed_string &append(const fixed_string<M> &other)
+    template <typename Other>
+    [[nodiscard]] Result<void, alloc_error> append(const string<Other> &other)
     {
         return append(other.data(), other.size());
     }
 
-    [[gnu::always_inline]] constexpr fixed_string &append(char c)
+    [[nodiscard]] Result<void, alloc_error> push_back(char c)
     {
         return append(&c, 1);
     }
 
-    [[gnu::always_inline]] constexpr void push_back(char c)
+    constexpr void pop_back()
     {
-        append(c);
+        m_chars.pop_back();
+        terminate();
     }
 
-    [[gnu::always_inline]] constexpr void pop_back()
+    [[nodiscard]] Result<void, alloc_error> assign(const char *text, usize count)
     {
-        m_data[--m_size] = '\0';
+        const usize length = bounded_length(text, count);
+
+        KTRY(fit(length));
+
+        m_chars.clear();
+        KTRY(m_chars.append(text, length));
+
+        terminate();
+        return Ok();
     }
 
-    [[gnu::always_inline]] constexpr fixed_string &operator+=(const char *text)
+    [[nodiscard]] Result<void, alloc_error> assign(const char *text)
     {
-        return append(text);
+        return assign(text, text == nullptr ? 0 : NPOS);
     }
 
-    [[gnu::always_inline]] constexpr fixed_string &operator+=(char c)
+    template <typename Other>
+    [[nodiscard]] Result<void, alloc_error> assign(const string<Other> &other)
     {
-        return append(c);
-    }
-
-    template <usize M>
-    [[gnu::always_inline]] constexpr fixed_string &operator+=(const fixed_string<M> &other)
-    {
-        return append(other);
+        return assign(other.data(), other.size());
     }
 
     [[nodiscard]] constexpr int compare(const char *text) const
     {
-        usize i = 0;
+        const char *chars = data();
+        usize       i = 0;
 
-        for (; i < m_size && text[i] != '\0'; ++i)
-            if (m_data[i] != text[i])
-                return m_data[i] < text[i] ? -1 : 1;
+        for (; i < size() && text[i] != '\0'; ++i)
+            if (chars[i] != text[i])
+                return chars[i] < text[i] ? -1 : 1;
 
-        if (i < m_size)
+        if (i < size())
             return 1;
 
         return text[i] == '\0' ? 0 : -1;
     }
 
-    template <usize M>
-    [[nodiscard, gnu::always_inline]] constexpr int compare(const fixed_string<M> &other) const
+    template <typename Other>
+    [[nodiscard, gnu::always_inline]] constexpr int compare(const string<Other> &other) const
     {
         return compare(other.c_str());
     }
@@ -247,17 +252,18 @@ struct fixed_string {
         return compare(text) == 0;
     }
 
-    template <usize M>
-    [[nodiscard, gnu::always_inline]] constexpr bool operator==(const fixed_string<M> &other) const
+    template <typename Other>
+    [[nodiscard, gnu::always_inline]] constexpr bool operator==(const string<Other> &other) const
     {
-        return m_size == other.size() && compare(other) == 0;
+        return size() == other.size() && compare(other) == 0;
     }
 
     [[nodiscard]] constexpr bool starts_with(const char *prefix) const
     {
-        for (usize i = 0; prefix[i] != '\0'; ++i)
-            if (i >= m_size || m_data[i] != prefix[i])
+        for (usize i = 0; prefix[i] != '\0'; ++i) {
+            if (i >= size() || data()[i] != prefix[i])
                 return false;
+        }
 
         return true;
     }
@@ -265,32 +271,33 @@ struct fixed_string {
     [[nodiscard]] constexpr bool ends_with(const char *suffix) const
     {
         usize count = 0;
-
         while (suffix[count] != '\0')
             ++count;
 
-        if (count > m_size)
+        if (count > size())
             return false;
 
-        for (usize i = 0; i < count; ++i)
-            if (m_data[m_size - count + i] != suffix[i])
+        for (usize i = 0; i < count; ++i) {
+            if (data()[size() - count + i] != suffix[i])
                 return false;
+        }
 
         return true;
     }
 
     [[nodiscard]] constexpr usize find(char c, usize from = 0) const
     {
-        for (usize i = from; i < m_size; ++i)
-            if (m_data[i] == c)
+        for (usize i = from; i < size(); ++i) {
+            if (data()[i] == c)
                 return i;
+        }
 
         return NPOS;
     }
 };
 
-template <usize M>
-fixed_string(const char (&)[M]) -> fixed_string<M - 1>;
+template <usize N>
+using fixed_string = string<static_allocator<char, N + 1>>;
 
 }  // namespace kernel::core::utils
 

@@ -84,13 +84,10 @@ static size_t dlmalloc_usable_size(void * /*mem*/);
 #include <malloc.c>  // NOLINT(bugprone-suspicious-include)
 #pragma GCC diagnostic pop
 
-namespace kernel::mm::kheap {
+namespace {
 
-void *alloc(usize bytes, usize alignment)
+void *allocate_unchecked(usize bytes, usize alignment)
 {
-    if (!m_heap_ready)
-        KPANIC("kernel heap used before KHEAP init");
-
     if (bytes == 0)
         return nullptr;
 
@@ -102,6 +99,28 @@ void *alloc(usize bytes, usize alignment)
     return dlmemalign(alignment, bytes);
 }
 
+void deallocate_unchecked(void *ptr)
+{
+    if (ptr == nullptr)
+        return;
+
+    kernel::sync::spinlock_guard const guard(m_lock);
+
+    dlfree(ptr);
+}
+
+}  // namespace
+
+namespace kernel::mm::kheap {
+
+void *alloc(usize bytes, usize alignment)
+{
+    if (!m_heap_ready)
+        KPANIC("kernel heap used before KHEAP init");
+
+    return allocate_unchecked(bytes, alignment);
+}
+
 void free(void *ptr)
 {
     if (ptr == nullptr)
@@ -110,9 +129,23 @@ void free(void *ptr)
     if (!m_heap_ready)
         KPANIC("kernel heap freed before KHEAP init");
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    deallocate_unchecked(ptr);
+}
 
-    dlfree(ptr);
+void *heap_access::allocate(usize bytes, usize alignment)
+{
+    return allocate_unchecked(bytes, alignment);
+}
+
+void heap_access::deallocate(void *ptr)
+{
+    deallocate_unchecked(ptr);
+}
+
+allocator<std::byte> &component::root()
+{
+    static constinit allocator<std::byte> instance{};
+    return instance;
 }
 
 kernel::init::init_result component::init_heap()

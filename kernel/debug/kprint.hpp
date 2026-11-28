@@ -28,7 +28,7 @@ inline void emit_nth_arg(const T &value, const Rest &...rest)
     }
 }
 
-template <fixed_string fmt, usize offset, usize arg_index, typename... Args>
+template <format_string fmt, usize offset, usize arg_index, typename... Args>
 inline void emit_format(const Args &...args)
 {
     if constexpr (offset >= fmt.length()) {
@@ -63,7 +63,7 @@ inline void emit_format(const Args &...args)
 
 }  // namespace detail
 
-template <detail::fixed_string FMT, typename... Args>
+template <detail::format_string FMT, typename... Args>
 inline void kprint_ct(const Args &...args)
 {
     constexpr detail::format_parse_result parse_result = detail::parse_format<FMT>();
@@ -81,7 +81,7 @@ inline void kprint_ct(const Args &...args)
     detail::emit_format<FMT, 0, 0>(args...);
 }
 
-template <detail::fixed_string FMT, typename... Args>
+template <detail::format_string FMT, typename... Args>
 inline void kprintln_ct(const Args &...args)
 {
     kprint_ct<FMT>(args...);
@@ -91,9 +91,9 @@ inline void kprintln_ct(const Args &...args)
 }  // namespace kernel::debug
 
 #define KPRINT(fmt__, ...) \
-    ::kernel::debug::kprint_ct<::kernel::core::utils::fixed_string{fmt__}>(__VA_ARGS__)
+    ::kernel::debug::kprint_ct<::kernel::debug::detail::format_string{fmt__}>(__VA_ARGS__)
 
 #define KPRINTLN(fmt__, ...) \
-    ::kernel::debug::kprintln_ct<::kernel::core::utils::fixed_string{fmt__}>(__VA_ARGS__)
+    ::kernel::debug::kprintln_ct<::kernel::debug::detail::format_string{fmt__}>(__VA_ARGS__)
 
 #endif  // DOOM_OS_KERNEL_DEBUG_KPRINT_HPP_

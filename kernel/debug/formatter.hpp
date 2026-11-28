@@ -7,7 +7,6 @@
 
 #include "kernel/core/cast.hpp"
 #include "kernel/core/reflect.hpp"
-#include "kernel/core/utils/string.hpp"
 #include "kernel/debug/emit.hpp"
 
 namespace kernel::debug::detail {
@@ -215,10 +214,15 @@ concept enum_value = std::is_enum_v<T>;
 template <typename T>
 concept reflectable_value = reflect::reflectable<T>;
 
-template <usize N>
-struct formatter<kernel::core::utils::fixed_string<N>> {
+template <typename T>
+concept string_value = requires(const T &value) {
+    { value.c_str() } -> std::same_as<const char *>;
+};
+
+template <string_value T>
+struct formatter<T> {
     template <format_spec Spec>
-    static void emit(const kernel::core::utils::fixed_string<N> &value)
+    static void emit(const T &value)
     {
         emit_string_value<Spec>(value.c_str());
     }

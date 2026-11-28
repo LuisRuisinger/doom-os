@@ -41,7 +41,7 @@ struct panic_register_frame {
     kpanic(message, frame, location.file_name(), location.line() as(int), location.function_name());
 }
 
-template <detail::fixed_string FMT, typename... Args>
+template <detail::format_string FMT, typename... Args>
 [[noreturn]] inline void kpanic_fmt(
     void *frame, const char *file, int line, const char *function, const Args &...args) noexcept
 {
@@ -105,26 +105,26 @@ template <detail::fixed_string FMT, typename... Args>
         ::kernel::debug::kpanic((message), &__panic_frame, __FILE__, __LINE__, __func__); \
     } while (0)
 
-#define KPANIC_FMT(fmt__, ...)                                                     \
-    do {                                                                           \
-        ::kernel::debug::panic_register_frame __panic_frame{};                     \
-        DOOM_OS_KPANIC_CAPTURE();                                                  \
-        ::kernel::debug::kpanic_fmt<::kernel::debug::detail::fixed_string{fmt__}>( \
-            &__panic_frame,                                                        \
-            __FILE__,                                                              \
-            __LINE__,                                                              \
-            __func__,                                                              \
-            __VA_ARGS__);                                                          \
+#define KPANIC_FMT(fmt__, ...)                                                      \
+    do {                                                                            \
+        ::kernel::debug::panic_register_frame __panic_frame{};                      \
+        DOOM_OS_KPANIC_CAPTURE();                                                   \
+        ::kernel::debug::kpanic_fmt<::kernel::debug::detail::format_string{fmt__}>( \
+            &__panic_frame,                                                         \
+            __FILE__,                                                               \
+            __LINE__,                                                               \
+            __func__,                                                               \
+            __VA_ARGS__);                                                           \
     } while (0)
 
-#define KPANIC_WITH_FRAME(frame__, fmt__, ...)                                     \
-    do {                                                                           \
-        ::kernel::debug::kpanic_fmt<::kernel::debug::detail::fixed_string{fmt__}>( \
-            &(frame__),                                                            \
-            __FILE__,                                                              \
-            __LINE__,                                                              \
-            __func__,                                                              \
-            __VA_ARGS__);                                                          \
+#define KPANIC_WITH_FRAME(frame__, fmt__, ...)                                      \
+    do {                                                                            \
+        ::kernel::debug::kpanic_fmt<::kernel::debug::detail::format_string{fmt__}>( \
+            &(frame__),                                                             \
+            __FILE__,                                                               \
+            __LINE__,                                                               \
+            __func__,                                                               \
+            __VA_ARGS__);                                                           \
     } while (0)
 
 // clang-format off
