@@ -2,8 +2,28 @@
 #include "arch/x86_64/tss/tss.hpp"
 
 #include "kernel/core/cast.hpp"
+#include "kernel/core/utils/array.hpp"
 
 namespace kernel::arch::x86_64::tss {
+
+namespace {
+
+using kernel::core::utils::array;
+
+struct ist_storage {
+    alignas(16) array<u8, IST_STACK_SIZE> double_fault;
+    alignas(16) array<u8, IST_STACK_SIZE> nmi;
+    alignas(16) array<u8, IST_STACK_SIZE> machine_check;
+};
+
+ist_storage m_bsp_stacks{};
+
+[[nodiscard]] u64 top_of(array<u8, IST_STACK_SIZE> &stack)
+{
+    return stack.end() as(u64);
+}
+
+}  // namespace
 
 void state::clear()
 {
@@ -48,21 +68,15 @@ bool state::set_interrupt_stack(interrupt_stack stack, u64 stack_top)
     return true;
 }
 
-void state::init(const stack_config &config)
+u64 state::interrupt_stack_top(interrupt_stack stack) const
 {
-    clear();
+    const u8 stack_index = stack as(u8);
 
-    layout_m.rsp[0] = config.rsp0;
-    layout_m.rsp[1] = config.rsp1;
-    layout_m.rsp[2] = config.rsp2;
+    if (stack_index == NO_INTERRUPT_STACK || stack_index > INTERRUPT_STACK_COUNT) {
+        return 0;
+    }
 
-    layout_m.ist[0] = config.ist1;
-    layout_m.ist[1] = config.ist2;
-    layout_m.ist[2] = config.ist3;
-    layout_m.ist[3] = config.ist4;
-    layout_m.ist[4] = config.ist5;
-    layout_m.ist[5] = config.ist6;
-    layout_m.ist[6] = config.ist7;
+    return layout_m.ist[stack_index - 1];
 }
 
 const segment &state::layout() const
@@ -73,6 +87,26 @@ const segment &state::layout() const
 u64 state::base() const
 {
     return (&layout_m) as(u64);
+}
+
+kernel::init::init_result core_component::init_tss(state &self, cpu::core this_core)
+{
+    // AP IST stacks come from SMP bring-up, which doesn't exist yet.
+    if (this_core.logical_id != cpu::BSP_LOGICAL_ID) {
+        return kernel::core::Err(kernel::init::init_error::DEPENDENCY_UNAVAILABLE);
+    }
+
+    self.clear();
+    self.set_interrupt_stack(interrupt_stack::DOUBLE_FAULT, top_of(m_bsp_stacks.double_fault));
+    self.set_interrupt_stack(interrupt_stack::NMI, top_of(m_bsp_stacks.nmi));
+    self.set_interrupt_stack(interrupt_stack::MACHINE_CHECK, top_of(m_bsp_stacks.machine_check));
+
+    return kernel::core::Ok();
+}
+
+const state &core_component::of(cpu::core this_core)
+{
+    return cpu::per_core_slots<core_component>::values_m[this_core.logical_id];
 }
 
 }  // namespace kernel::arch::x86_64::tss

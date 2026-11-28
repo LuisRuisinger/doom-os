@@ -1,5 +1,5 @@
 
-#include "arch/x86_64/cpu/registers.hpp"
+#include "arch/x86_64/cpu/cpu.hpp"
 #include "kernel/core/cast.hpp"
 #include "posix/abi.hpp"
 

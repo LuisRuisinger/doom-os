@@ -39,16 +39,14 @@ template <typename T>
 {
     const std::string_view text = tag.value();
 
-    out.command_line.assign(text.data(), text.size());
-    return true;
+    return out.command_line.assign(text.data(), text.size()).is_ok();
 }
 
 [[nodiscard]] bool translate_bootloader_name(const string_tag &tag, kernel::boot::info &out)
 {
     const std::string_view text = tag.value();
 
-    out.bootloader_name.assign(text.data(), text.size());
-    return true;
+    return out.bootloader_name.assign(text.data(), text.size()).is_ok();
 }
 
 [[nodiscard]] kernel::boot::memory_kind translate_memory_type(u32 type)
@@ -75,11 +73,16 @@ template <typename T>
     if (tag.entry_size < sizeof(memory_map_entry))
         return false;
 
-    for (const memory_map_entry &entry : entries(tag))
-        out.memory_map.emplace_back(
-            entry.base_addr,
-            entry.length,
-            translate_memory_type(entry.type));
+    for (const memory_map_entry &entry : entries(tag)) {
+        const kernel::boot::memory_region region{
+            .base = entry.base_addr,
+            .length = entry.length,
+            .kind = translate_memory_type(entry.type),
+        };
+
+        if (out.memory_map.push_back(region).is_err())
+            return false;
+    }
 
     return true;
 }
@@ -89,13 +92,16 @@ template <typename T>
     if (tag.mod_end <= tag.mod_start)
         return true;
 
-    auto &entry = out.modules.emplace_back(
+    auto slot = out.modules.emplace_back(
         kernel::boot::address_range(tag.mod_start, tag.mod_end - tag.mod_start));
 
+    if (slot.is_err())
+        return false;
+
+    auto                  &entry = slot.unwrap();
     const std::string_view command_line = tag.command_line();
 
-    entry.command_line.assign(command_line.data(), command_line.size());
-    return true;
+    return entry.command_line.assign(command_line.data(), command_line.size()).is_ok();
 }
 
 [[nodiscard]] bool translate_framebuffer(const framebuffer_tag &tag, kernel::boot::info &out)
@@ -127,7 +133,7 @@ template <typename T>
 
             framebuffer.kind = framebuffer_kind::INDEXED;
             for (const framebuffer_color &color : colors)
-                framebuffer.palette.emplace_back(color.red, color.green, color.blue);
+                framebuffer.palette.emplace_back(color.red, color.green, color.blue).unwrap();
 
             break;
         }
@@ -210,7 +216,8 @@ kernel::init::init_result adapter::parse(kernel::boot::info &out)
 
     const auto *header = m_info_address as(const fixed_header *);
 
-    out.reserved.emplace_back(m_info_address, header->total_size);
+    if (out.reserved.emplace_back(m_info_address, header->total_size).is_err())
+        return kernel::core::Err(init_error::INVALID_BOOT_DATA);
 
     for (const tag_header &tag : tags(*header)) {
         if (!translate_tag(tag, out))

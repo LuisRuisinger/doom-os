@@ -33,40 +33,36 @@ static constexpr u16 TSS_ENTRY_INDEX = TSS_SELECTOR >> 3;
 
 static constexpr descriptor make_descriptor(u32 base, u32 limit, u8 access, u8 flags)
 {
-    return descriptor{
-        .limit_low = (limit & 0xFFFF) as(u16),
-        .base_low = (base & 0xFFFF) as(u16),
-        .base_mid = ((base >> 16) & 0xFF) as(u8),
-        .access = access,
-        .limit_high_flags = (((limit >> 16) & 0x0F) | (flags & 0xF0)) as(u8),
-        .base_high = ((base >> 24) & 0xFF) as(u8),
-    };
+    return descriptor(
+        (limit & 0xFFFF) as(u16),
+        (base & 0xFFFF) as(u16),
+        ((base >> 16) & 0xFF) as(u8),
+        access,
+        (((limit >> 16) & 0x0F) | (flags & 0xF0)) as(u8),
+        ((base >> 24) & 0xFF) as(u8));
 }
 
 static constexpr descriptor make_tss_descriptor_low(u64 base, u32 limit)
 {
-    return descriptor{
-        .limit_low = (limit & 0xFFFF) as(u16),
-        .base_low = (base & 0xFFFF) as(u16),
-        .base_mid = ((base >> 16) & 0xFF) as(u8),
-        .access = ACCESS_PRESENT | ACCESS_RING_0 | ACCESS_TSS_AVAILABLE_64,
-        .limit_high_flags = ((limit >> 16) & 0x0F) as(u8),
-        .base_high = ((base >> 24) & 0xFF) as(u8),
-    };
+    return descriptor(
+        (limit & 0xFFFF) as(u16),
+        (base & 0xFFFF) as(u16),
+        ((base >> 16) & 0xFF) as(u8),
+        ACCESS_PRESENT | ACCESS_RING_0 | ACCESS_TSS_AVAILABLE_64,
+        ((limit >> 16) & 0x0F) as(u8),
+        ((base >> 24) & 0xFF) as(u8));
 }
 
 static constexpr descriptor make_tss_descriptor_high(u64 base)
 {
     const u32 base_high = (base >> 32) as(u32);
-
-    return descriptor{
-        .limit_low = (base_high & 0xFFFF) as(u16),
-        .base_low = ((base_high >> 16) & 0xFFFF) as(u16),
-        .base_mid = 0,
-        .access = 0,
-        .limit_high_flags = 0,
-        .base_high = 0,
-    };
+    return descriptor(
+        ((base_high >> 0) & 0xFFFF) as(u16),
+        ((base_high >> 16) & 0xFFFF) as(u16),
+        0,
+        0,
+        0,
+        0);
 }
 
 void table::init(const kernel::arch::x86_64::tss::state &task_state_segment)
@@ -78,31 +74,26 @@ void table::init(const kernel::arch::x86_64::tss::state &task_state_segment)
         i = make_descriptor(0, 0, 0, 0);
 
     entries_m[0] = make_descriptor(0, 0, 0, 0);
-
     entries_m[1] = make_descriptor(
         FLAT_BASE,
         FLAT_LIMIT,
         ACCESS_PRESENT | ACCESS_RING_0 | ACCESS_DESCRIPTOR | ACCESS_EXECUTABLE | ACCESS_READ_WRITE,
         FLAGS_GRANULARITY_4K | FLAGS_64_BIT);
-
     entries_m[2] = make_descriptor(
         FLAT_BASE,
         FLAT_LIMIT,
         ACCESS_PRESENT | ACCESS_RING_0 | ACCESS_DESCRIPTOR | ACCESS_READ_WRITE,
         FLAGS_GRANULARITY_4K | FLAGS_32_BIT);
-
     entries_m[3] = make_descriptor(
         FLAT_BASE,
         FLAT_LIMIT,
         ACCESS_PRESENT | ACCESS_RING_3 | ACCESS_DESCRIPTOR | ACCESS_READ_WRITE,
         FLAGS_GRANULARITY_4K | FLAGS_32_BIT);
-
     entries_m[4] = make_descriptor(
         FLAT_BASE,
         FLAT_LIMIT,
         ACCESS_PRESENT | ACCESS_RING_3 | ACCESS_DESCRIPTOR | ACCESS_EXECUTABLE | ACCESS_READ_WRITE,
         FLAGS_GRANULARITY_4K | FLAGS_64_BIT);
-
     entries_m[TSS_ENTRY_INDEX] =
         make_tss_descriptor_low(task_state_segment.base(), tss::state::limit());
     entries_m[TSS_ENTRY_INDEX + 1] = make_tss_descriptor_high(task_state_segment.base());

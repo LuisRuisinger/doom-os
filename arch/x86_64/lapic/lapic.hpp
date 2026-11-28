@@ -68,7 +68,6 @@ inline constexpr u32 ICR_DELIVERY_STARTUP = 0x6 << 8;
 inline constexpr u32 ICR_LEVEL_ASSERT = 1 << 14;
 inline constexpr u32 ICR_STATUS_PENDING = 1 << 12;
 
-[[nodiscard]] bool is_ready();
 kernel::init::init_result init(paddr_t lapic_base_address);
 kernel::init::init_result init_core();
 
@@ -87,13 +86,14 @@ struct component
 
 struct core_component
     : kernel::init::component<
-          core_component, kernel::init::no_resource, kernel::arch::x86_64::idt::core_component> {
+          core_component, kernel::init::no_resource, kernel::arch::x86_64::lapic::component,
+          kernel::arch::x86_64::idt::core_component> {
+    using scope = kernel::init::per_core;
     static constexpr const char *name = "LAPIC_CORE";
 
     template <typename View>
-    static kernel::init::init_result init(View view)
+    static kernel::init::init_result init(View /*unused*/)
     {
-        static_cast<void>(dep<kernel::arch::x86_64::idt::core_component>(view));
         return init_core();
     }
 };

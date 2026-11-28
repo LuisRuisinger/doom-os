@@ -5,7 +5,6 @@
 
 #include "kernel/core/cast.hpp"
 #include "kernel/core/types.hpp"
-#include "kernel/core/utils/string.hpp"
 
 namespace kernel::debug::detail {
 
@@ -14,7 +13,31 @@ using kernel::core::u64;
 using kernel::core::u8;
 using kernel::core::usize;
 
-using kernel::core::utils::fixed_string;
+template <usize N>
+struct format_string {
+    char m_data[N]{};
+
+    consteval format_string(const char (&text)[N])  // NOLINT(google-explicit-constructor)
+    {
+        for (usize i = 0; i < N; ++i)
+            m_data[i] = text[i];
+    }
+
+    [[nodiscard]] constexpr usize length() const
+    {
+        return N - 1;
+    }
+
+    [[nodiscard]] constexpr const char *data() const
+    {
+        return m_data;
+    }
+
+    [[nodiscard]] constexpr char operator[](usize index) const
+    {
+        return m_data[index];
+    }
+};
 
 inline constexpr usize MAX_FORMAT_WIDTH = 128;
 inline constexpr usize MAX_FLOAT_PRECISION = 18;
@@ -124,7 +147,7 @@ consteval format_align parse_format_align(char value)
     return format_align::DEFAULT;
 }
 
-template <fixed_string FMT>
+template <format_string FMT>
 consteval char format_char_at(usize index)
 {
     if (index >= FMT.length()) {
@@ -134,7 +157,7 @@ consteval char format_char_at(usize index)
     return FMT[index];
 }
 
-template <fixed_string FMT>
+template <format_string FMT>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 consteval format_field parse_field_at(usize offset)
 {
@@ -257,7 +280,7 @@ consteval format_field parse_field_at(usize offset)
     };
 }
 
-template <fixed_string FMT>
+template <format_string FMT>
 consteval format_parse_result parse_format()
 {
     usize field_count = 0;
@@ -307,7 +330,7 @@ consteval format_parse_result parse_format()
     };
 }
 
-template <fixed_string FMT, usize I>
+template <format_string FMT, usize I>
 consteval usize literal_run_length()
 {
     usize index = I;

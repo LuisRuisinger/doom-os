@@ -44,7 +44,7 @@ class resource_view {
     friend struct component;
 
     template <typename Component>
-    [[nodiscard]] [[nodiscard]] [[nodiscard]] [[nodiscard]] [[nodiscard]] auto &bind() const
+    [[nodiscard]] auto &bind() const
     {
         return resource_binding<Component, Backing>::get(backing_m);
     }
@@ -53,6 +53,34 @@ public:
     explicit resource_view(Backing &backing)
         : backing_m(backing)
     {
+    }
+};
+
+struct global {};
+struct per_core {};
+
+template <typename Component>
+concept per_core_scope =
+    requires { typename Component::scope; } && std::is_same_v<typename Component::scope, per_core>;
+
+template <typename Component>
+concept global_scope = !per_core_scope<Component>;
+
+template <typename Component>
+class global_slot {
+    static inline constinit typename Component::resource value_m{};
+
+    template <typename, typename>
+    friend struct resource_binding;
+    friend Component;
+};
+
+template <typename Component, typename Backing>
+    requires global_scope<Component>
+struct resource_binding<Component, Backing> {
+    static typename Component::resource &get(Backing & /*unused*/)
+    {
+        return global_slot<Component>::value_m;
     }
 };
 
@@ -84,8 +112,17 @@ protected:
             (std::is_same_v<Dep, Deps> || ...),
             "component declares no dependency on the component whose resource it "
             "is trying to read");
+        static_assert(
+            per_core_scope<Self> || !per_core_scope<Dep>,
+            "a global component cannot read a per-core resource");
 
         return view.template bind<Dep>();
+    }
+
+    template <typename View>
+    static auto &context(View view)
+    {
+        return view.backing_m;
     }
     friend Self;
 };

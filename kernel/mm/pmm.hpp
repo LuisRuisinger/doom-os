@@ -1,10 +1,11 @@
 #ifndef DOOM_OS_KERNEL_MM_PMM_HPP_
 #define DOOM_OS_KERNEL_MM_PMM_HPP_
 
-#include "kernel/boot/boot_info.hpp"
+#include "arch/x86_64/mmu/mmu.hpp"
 #include "kernel/core/result.hpp"
 #include "kernel/core/types.hpp"
 #include "kernel/init/component.hpp"
+#include "kernel/mm/memblock.hpp"
 #include "kernel/mm/page.hpp"
 
 namespace kernel::mm::pmm {
@@ -16,7 +17,8 @@ using kernel::core::Result;
 void free(page_size size, paddr_t base);
 
 struct component : kernel::init::component<
-                       component, kernel::init::no_resource, kernel::boot::boot_info::component> {
+                       component, kernel::init::no_resource, kernel::mm::memblock::component,
+                       kernel::arch::x86_64::mmu::component> {
     static constexpr auto *name = "PMM";
 
     static kernel::init::init_result init_allocator();

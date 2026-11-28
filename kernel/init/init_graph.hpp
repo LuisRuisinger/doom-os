@@ -50,25 +50,20 @@ struct list_concat_unique<A, type_list<Head, Tail...>> {
     using type = typename list_concat_unique<with_head, type_list<Tail...>>::type;
 };
 
-template <typename List, typename Excluded, typename Accum>
-struct list_filter_out_accum;
+template <typename List, typename Accum = type_list<>>
+struct per_core_only;
 
-template <typename Excluded, typename Accum>
-struct list_filter_out_accum<type_list<>, Excluded, Accum> {
+template <typename Accum>
+struct per_core_only<type_list<>, Accum> {
     using type = Accum;
 };
 
-template <typename Head, typename... Tail, typename Excluded, typename Accum>
-struct list_filter_out_accum<type_list<Head, Tail...>, Excluded, Accum> {
-    using with_head = std::conditional_t<
-        list_contains<Head, Excluded>::value, Accum, typename list_append<Accum, Head>::type>;
+template <typename Head, typename... Tail, typename Accum>
+struct per_core_only<type_list<Head, Tail...>, Accum> {
+    using with_head =
+        std::conditional_t<per_core_scope<Head>, typename list_append<Accum, Head>::type, Accum>;
 
-    using type = typename list_filter_out_accum<type_list<Tail...>, Excluded, with_head>::type;
-};
-
-template <typename List, typename Excluded>
-struct list_filter_out {
-    using type = typename list_filter_out_accum<List, Excluded, type_list<>>::type;
+    using type = typename per_core_only<type_list<Tail...>, with_head>::type;
 };
 
 template <typename Component, typename Visiting>
@@ -105,14 +100,17 @@ struct topo_component {
     using type = typename list_append_unique<deps_sorted, Component>::type;
 };
 
-template <typename Component, typename Backing>
-bool run_component_silent(Backing &backing)
+template <typename Component, typename Core>
+auto &backing_for(Core &core)
 {
-    return Component::init(resource_view<Backing>{backing}).is_ok();
+    if constexpr (per_core_scope<Component>)
+        return core;
+    else
+        return no_backing;
 }
 
 template <typename Component, typename Backing, typename Logger>
-bool run_component_logged(Backing &backing, Logger &logger)
+bool run_component(Backing &backing, Logger &logger)
 {
     logger.template begin<Component>(backing);
 
@@ -128,57 +126,36 @@ bool run_component_logged(Backing &backing, Logger &logger)
 }
 
 template <typename List>
-struct init_list_runner;
+struct list_runner;
 
 template <typename... Components>
-struct init_list_runner<type_list<Components...>> {
-    template <typename Backing>
-    static bool run_silent(Backing &backing)
+struct list_runner<type_list<Components...>> {
+    template <typename Core, typename Logger>
+    static bool run(Core &core, Logger &logger)
     {
-        return (run_component_silent<Components>(backing) && ...);
-    }
+        static_assert(
+            !(per_core_scope<Components> || ...) || !std::is_same_v<Core, no_context>,
+            "graph contains per-core components: run it with a core");
 
-    template <typename Backing, typename Logger>
-    static bool run_logged(Backing &backing, Logger &logger)
-    {
-        return (run_component_logged<Components>(backing, logger) && ...);
+        return (run_component<Components>(backing_for<Components>(core), logger) && ...);
     }
 };
 
 template <typename Roots>
 struct init_graph {
     using sorted_components = typename topo_list<Roots, type_list<>>::type;
+    using core_components = typename per_core_only<sorted_components>::type;
 
-    template <typename Backing>
-    static bool run_silent(Backing &backing)
+    template <typename Core, typename Logger>
+    static bool run(Core &bsp, Logger &logger)
     {
-        return init_list_runner<sorted_components>::run_silent(backing);
+        return list_runner<sorted_components>::run(bsp, logger);
     }
 
-    template <typename Backing, typename Logger>
-    static bool run_logged(Backing &backing, Logger &logger)
+    template <typename Core, typename Logger>
+    static bool run_core(Core &core, Logger &logger)
     {
-        return init_list_runner<sorted_components>::run_logged(backing, logger);
-    }
-};
-
-template <typename Roots, typename SatisfiedRoots>
-struct init_graph_after {
-    using sorted_components = typename topo_list<Roots, type_list<>>::type;
-    using satisfied_components = typename topo_list<SatisfiedRoots, type_list<>>::type;
-    using runnable_components =
-        typename list_filter_out<sorted_components, satisfied_components>::type;
-
-    template <typename Backing>
-    static bool run_silent(Backing &backing)
-    {
-        return init_list_runner<runnable_components>::run_silent(backing);
-    }
-
-    template <typename Backing, typename Logger>
-    static bool run_logged(Backing &backing, Logger &logger)
-    {
-        return init_list_runner<runnable_components>::run_logged(backing, logger);
+        return list_runner<core_components>::run(core, logger);
     }
 };
 

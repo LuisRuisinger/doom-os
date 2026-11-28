@@ -5,17 +5,16 @@
 
 namespace kernel::arch::x86_64::cpu {
 
-void enable_sse();
-
 struct fpu_component : kernel::init::component<fpu_component, kernel::init::no_resource> {
+    using scope = kernel::init::per_core;
     static constexpr auto *name = "FPU";
+
+    static kernel::init::init_result init_fpu();
 
     template <typename View>
     static kernel::init::init_result init(View /*unused*/)
     {
-        enable_sse();
-
-        return kernel::core::Ok();
+        return init_fpu();
     }
 };
 

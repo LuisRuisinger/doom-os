@@ -3,24 +3,27 @@
 
 #include <bit>
 #include <limits>
+#include <span>
 #include <type_traits>
 
 #include "kernel/core/cast.hpp"
 #include "kernel/core/types.hpp"
-#include "kernel/core/utils/array.hpp"
 #include "kernel/core/utils/bits.hpp"
 
 namespace kernel::core::utils {
 
-template <usize N, typename StorageType = u64>
+template <typename StorageType = u64>
 class bitmap {
 public:
     static_assert(std::is_unsigned_v<StorageType>, "bitmap word type must be unsigned");
-    static_assert(N > 0, "a bitmap cannot be empty");
 
     static constexpr usize BITS_PER_STORAGE_TYPE_INSTANCE = utils::bit_width<StorageType>();
-    static constexpr usize STORAGE_TYPE_INSTANCE_COUNT = N / BITS_PER_STORAGE_TYPE_INSTANCE;
     static constexpr usize NPOS = std::numeric_limits<usize>::max();
+
+    [[nodiscard]] static constexpr usize words_for(usize bits)
+    {
+        return (bits + BITS_PER_STORAGE_TYPE_INSTANCE - 1) / BITS_PER_STORAGE_TYPE_INSTANCE;
+    }
 
 private:
     [[nodiscard, gnu::always_inline]] static constexpr usize word_of(usize index)
@@ -94,7 +97,7 @@ private:
         if (count == 0)
             return;
 
-        if (count >= N) {
+        if (count >= size()) {
             reset();
             return;
         }
@@ -102,7 +105,7 @@ private:
         const usize word_shift = count / BITS_PER_STORAGE_TYPE_INSTANCE;
         const usize bit_shift = count % BITS_PER_STORAGE_TYPE_INSTANCE;
 
-        for (usize destination = STORAGE_TYPE_INSTANCE_COUNT; destination-- > 0;) {
+        for (usize destination = m_words.size(); destination-- > 0;) {
             if (destination < word_shift) {
                 m_words[destination] = 0;
                 continue;
@@ -123,7 +126,7 @@ private:
         if (count == 0)
             return;
 
-        if (count >= N) {
+        if (count >= size()) {
             reset();
             return;
         }
@@ -131,42 +134,57 @@ private:
         const usize word_shift = count / BITS_PER_STORAGE_TYPE_INSTANCE;
         const usize bit_shift = count % BITS_PER_STORAGE_TYPE_INSTANCE;
 
-        for (usize destination = 0; destination < STORAGE_TYPE_INSTANCE_COUNT; ++destination) {
+        for (usize destination = 0; destination < m_words.size(); ++destination) {
             const usize source = destination + word_shift;
 
-            if (source >= STORAGE_TYPE_INSTANCE_COUNT) {
+            if (source >= m_words.size()) {
                 m_words[destination] = 0;
                 continue;
             }
 
             StorageType value = m_words[source] >> bit_shift;
-            if (bit_shift != 0 && source + 1 < STORAGE_TYPE_INSTANCE_COUNT)
+            if (bit_shift != 0 && source + 1 < m_words.size())
                 value |= m_words[source + 1] << (BITS_PER_STORAGE_TYPE_INSTANCE - bit_shift);
 
             m_words[destination] = value;
         }
     }
 
-    array<StorageType, STORAGE_TYPE_INSTANCE_COUNT> m_words{};
+    std::span<StorageType> m_words{};
 
 public:
     constexpr bitmap() = default;
 
+    explicit constexpr bitmap(std::span<StorageType> words)
+        : m_words(words)
+    {
+    }
+
+    [[nodiscard, gnu::always_inline]] constexpr usize size() const
+    {
+        return m_words.size() * BITS_PER_STORAGE_TYPE_INSTANCE;
+    }
+
+    [[nodiscard, gnu::always_inline]] constexpr usize word_count() const
+    {
+        return m_words.size();
+    }
+
     [[gnu::always_inline]] constexpr void reset()
     {
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word)
+        for (usize word = 0; word < m_words.size(); ++word)
             m_words[word] = StorageType{0};
     }
 
     [[gnu::always_inline]] constexpr void fill()
     {
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word)
+        for (usize word = 0; word < m_words.size(); ++word)
             m_words[word] = std::numeric_limits<StorageType>::max();
     }
 
     [[nodiscard, gnu::always_inline]] constexpr bool empty() const
     {
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word) {
+        for (usize word = 0; word < m_words.size(); ++word) {
             if (m_words[word] != 0)
                 return false;
         }
@@ -186,7 +204,7 @@ public:
 
     [[nodiscard, gnu::always_inline]] constexpr bool all() const
     {
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word) {
+        for (usize word = 0; word < m_words.size(); ++word) {
             if (m_words[word] != std::numeric_limits<StorageType>::max())
                 return false;
         }
@@ -290,7 +308,7 @@ public:
 
     [[nodiscard, gnu::always_inline]] constexpr usize count_set() const
     {
-        return count_set(0, STORAGE_TYPE_INSTANCE_COUNT);
+        return count_set(0, m_words.size());
     }
 
     [[nodiscard, gnu::always_inline]] constexpr usize count_set(usize first_word, usize words) const
@@ -340,18 +358,12 @@ public:
 
     // clang-format off
 #define DOOM_BITMAP_DEFINE_BITWISE_OPERATOR(op)                                      \
-    [[gnu::always_inline]] constexpr bitmap &operator op## = (const bitmap &other)                          \
+    [[gnu::always_inline]] constexpr bitmap &operator op## = (const bitmap &other)   \
     {                                                                                \
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word)             \
+        for (usize word = 0; word < m_words.size(); ++word)                          \
             m_words[word] op## = other.m_words[word];                                \
                                                                                      \
         return *this;                                                                \
-    }                                                                                \
-                                                                                     \
-    [[nodiscard]] friend constexpr bitmap operator op(bitmap lhs, const bitmap &rhs) \
-    {                                                                                \
-        lhs op## = rhs;                                                              \
-        return lhs;                                                                  \
     }
 
     DOOM_BITMAP_DEFINE_BITWISE_OPERATOR(|)
@@ -361,41 +373,30 @@ public:
 #undef DOOM_BITMAP_DEFINE_BITWISE_OPERATOR
     // clang-format on
 
-    [[nodiscard, gnu::always_inline]] constexpr bitmap operator~() const
+    [[gnu::always_inline]] constexpr void invert()
     {
-        bitmap result;
-
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word)
-            result.m_words[word] = ~m_words[word];
-
-        return result;
+        for (usize word = 0; word < m_words.size(); ++word)
+            m_words[word] = ~m_words[word];
     }
 
-    // clang-format off
-    // NOLINTBEGIN(bugprone-macro-parentheses): op is an operator token
-#define DOOM_BITMAP_DEFINE_SHIFT_OPERATOR(op, function)                        \
-    [[gnu::always_inline]] constexpr bitmap &operator op## = (usize count)                            \
-    {                                                                          \
-        function(count);                                                       \
-        return *this;                                                          \
-    }                                                                          \
-                                                                               \
-    [[nodiscard]] friend constexpr bitmap operator op(bitmap lhs, usize count) \
-    {                                                                          \
-        lhs op## = count;                                                      \
-        return lhs;                                                            \
+    [[gnu::always_inline]] constexpr bitmap &operator<<=(usize count)
+    {
+        shift_left(count);
+        return *this;
     }
-    // NOLINTEND(bugprone-macro-parentheses)
 
-    DOOM_BITMAP_DEFINE_SHIFT_OPERATOR(<<, shift_left)
-    DOOM_BITMAP_DEFINE_SHIFT_OPERATOR(>>, shift_right)
-
-#undef DOOM_BITMAP_DEFINE_SHIFT_OPERATOR
-    // clang-format on
+    [[gnu::always_inline]] constexpr bitmap &operator>>=(usize count)
+    {
+        shift_right(count);
+        return *this;
+    }
 
     [[nodiscard, gnu::always_inline]] constexpr bool operator==(const bitmap &other) const
     {
-        for (usize word = 0; word < STORAGE_TYPE_INSTANCE_COUNT; ++word) {
+        if (m_words.size() != other.m_words.size())
+            return false;
+
+        for (usize word = 0; word < m_words.size(); ++word) {
             if (m_words[word] != other.m_words[word])
                 return false;
         }

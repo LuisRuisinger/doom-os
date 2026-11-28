@@ -81,6 +81,7 @@ ARG PREFIX=/opt/cross
 ARG LLVM_VERSION=20
 ARG PRE_COMMIT_VERSION=4.6.2
 ARG NEOVIM_VERSION=0.11.6
+ARG ESBMC_VERSION=8.6
 ARG RUST_TOOLCHAIN=stable
 ARG RUST_TARGET=x86_64-unknown-linux-musl
 
@@ -145,6 +146,15 @@ COPY --from=toolchain ${PREFIX} ${PREFIX}
 # .clang-tidy names c++/current: clang finds no GCC install for x86_64-elf on its own.
 RUN ln -s "$("${TARGET}-gcc" -dumpversion)" "${PREFIX}/${TARGET}/include/c++/current"
 
+# Runs the KPROOF harnesses (ctest --preset proofs). The static release binary ships with debug info;
+# stripping takes it from 684 MB to 164 MB.
+RUN wget -qO /tmp/esbmc.zip \
+      "https://github.com/esbmc/esbmc/releases/download/v${ESBMC_VERSION}/esbmc-linux.zip" \
+    && python3 -m zipfile -e /tmp/esbmc.zip /tmp/esbmc \
+    && "${TARGET}-strip" -o /usr/local/bin/esbmc /tmp/esbmc/release/bin/esbmc \
+    && chmod 0755 /usr/local/bin/esbmc \
+    && rm -rf /tmp/esbmc.zip /tmp/esbmc
+
 RUN "${TARGET}-g++" --version \
     && test -f "$("${TARGET}-gcc" -print-libgcc-file-name)" \
     && test -d "${PREFIX}/${TARGET}/include/c++/current" \
@@ -155,6 +165,7 @@ RUN "${TARGET}-g++" --version \
     && clang-format --version \
     && clang-tidy --version \
     && pre-commit --version \
+    && esbmc --version \
     && nvim --version
 
 # uid 1000 matches the first host user, so bind-mounted files keep their owner.

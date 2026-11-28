@@ -1,6 +1,7 @@
 #ifndef DOOM_OS_ARCH_X86_64_GDT_GDT_HPP_
 #define DOOM_OS_ARCH_X86_64_GDT_GDT_HPP_
 
+#include "arch/x86_64/cpu/per_core.hpp"
 #include "arch/x86_64/tss/tss.hpp"
 #include "kernel/core/types.hpp"
 #include "kernel/core/utils/array.hpp"
@@ -50,6 +51,7 @@ void load_task_register(u16 selector);
 
 struct core_component
     : kernel::init::component<core_component, table, kernel::arch::x86_64::tss::core_component> {
+    using scope = kernel::init::per_core;
     static constexpr auto *name = "GDT";
 
     template <typename View>

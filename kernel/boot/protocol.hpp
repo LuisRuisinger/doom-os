@@ -4,8 +4,8 @@
 #include <concepts>
 
 #include "kernel/core/types.hpp"
-#include "kernel/core/utils/inplace_vector.hpp"
 #include "kernel/core/utils/string.hpp"
+#include "kernel/core/utils/vector.hpp"
 #include "kernel/init/component.hpp"
 
 namespace kernel::boot {
@@ -20,7 +20,7 @@ using kernel::core::utils::inplace_vector;
 
 inline constexpr usize MAX_BOOT_STRING = 256;
 
-inline constexpr usize MAX_BOOT_MEMORY_REGIONS = 128;
+inline constexpr usize MAX_BOOT_MEMORY_REGIONS = 256;
 inline constexpr usize MAX_BOOT_MODULES = 32;
 inline constexpr usize MAX_BOOT_RESERVED_RANGES = 8;
 inline constexpr usize MAX_BOOT_MODULE_COMMAND_LINE = 128;
@@ -102,8 +102,8 @@ struct info {
 
     void reset()
     {
-        command_line.assign(nullptr);
-        bootloader_name.assign(nullptr);
+        command_line.clear();
+        bootloader_name.clear();
 
         memory_map.clear();
         modules.clear();
