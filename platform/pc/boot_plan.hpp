@@ -9,6 +9,7 @@
 #include "arch/x86_64/lapic/lapic.hpp"
 #include "arch/x86_64/mmu/mmu.hpp"
 #include "arch/x86_64/smp/registry.hpp"
+#include "arch/x86_64/smp/trampoline.hpp"
 #include "arch/x86_64/tsc/tsc.hpp"
 #include "arch/x86_64/tss/tss.hpp"
 #include "kernel/core/cast.hpp"
@@ -23,8 +24,8 @@ using early_boot_roots = kernel::init::type_list<pc::early_console::component>;
 using boot_roots = kernel::init::type_list<
     kernel::arch::x86_64::idt::core_component, kernel::arch::x86_64::cpu::fpu_component,
     kernel::arch::x86_64::mmu::core_component, kernel::arch::x86_64::lapic::core_component,
-    kernel::arch::x86_64::tsc::component, kernel::arch::x86_64::smp::component,
-    kernel::runtime::component>;
+    kernel::arch::x86_64::tsc::component, kernel::arch::x86_64::smp::registry_component,
+    kernel::arch::x86_64::smp::trampoline_component, kernel::runtime::component>;
 
 inline kernel::arch::x86_64::cpu::core enter_bsp()
 {

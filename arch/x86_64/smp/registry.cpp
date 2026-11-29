@@ -35,7 +35,7 @@ bool registry::contains(u32 apic_id) const
     return false;
 }
 
-kernel::init::init_result component::build(registry &result)
+kernel::init::init_result registry_component::build(registry &result)
 {
     const auto &madt = kernel::acpi::get_madt_info();
     const u32   bsp = own_apic_id();

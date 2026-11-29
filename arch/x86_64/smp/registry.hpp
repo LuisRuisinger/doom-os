@@ -11,7 +11,7 @@ namespace kernel::arch::x86_64::smp {
 
 using kernel::core::u32;
 
-struct component;
+struct registry_component;
 
 class registry {
     kernel::core::utils::array<u32, cpu::MAX_CORE_COUNT> apic_ids_m{};
@@ -22,8 +22,8 @@ class registry {
 
     [[nodiscard]] bool contains(u32 apic_id) const;
 
-    friend struct component;
-    friend class kernel::init::global_slot<component>;
+    friend struct registry_component;
+    friend class kernel::init::global_slot<registry_component>;
 
 public:
     [[nodiscard]] u32 count() const
@@ -42,7 +42,8 @@ public:
     }
 };
 
-struct component : kernel::init::component<component, registry, kernel::acpi::component> {
+struct registry_component
+    : kernel::init::component<registry_component, registry, kernel::acpi::component> {
     static constexpr auto *name = "SMP_REGISTRY";
 
     static kernel::init::init_result build(registry &result);
