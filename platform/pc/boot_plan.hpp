@@ -6,6 +6,7 @@
 #include "arch/x86_64/exceptions/exceptions.hpp"
 #include "arch/x86_64/idt/idt.hpp"
 #include "arch/x86_64/lapic/lapic.hpp"
+#include "arch/x86_64/mmu/mmu.hpp"
 #include "arch/x86_64/tsc/tsc.hpp"
 #include "kernel/init/component.hpp"
 #include "kernel/runtime/init.hpp"
@@ -17,12 +18,12 @@ using early_boot_roots = kernel::init::type_list<pc::early_console::component>;
 
 using boot_roots = kernel::init::type_list<
     kernel::arch::x86_64::idt::core_component, kernel::arch::x86_64::cpu::fpu_component,
-    kernel::arch::x86_64::lapic::core_component, kernel::arch::x86_64::tsc::component,
-    kernel::runtime::component>;
+    kernel::arch::x86_64::mmu::core_component, kernel::arch::x86_64::lapic::core_component,
+    kernel::arch::x86_64::tsc::component, kernel::runtime::component>;
 
-[[nodiscard]] inline kernel::arch::x86_64::cpu::core bsp_core()
+inline kernel::arch::x86_64::cpu::core enter_bsp()
 {
-    return {kernel::arch::x86_64::cpu::BSP_LOGICAL_ID};
+    return kernel::arch::x86_64::cpu::enter_core(kernel::arch::x86_64::cpu::BSP_LOGICAL_ID);
 }
 
 }  // namespace kernel::platform

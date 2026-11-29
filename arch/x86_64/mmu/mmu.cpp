@@ -206,7 +206,7 @@ kernel::init::init_result component::init_kernel_space()
 
     const boot_space space{image_phys(&m_pml4)};
 
-    enable_paging_features();
+    detect_paging_features();
     link_tables();
 
     fill_2m(
@@ -223,6 +223,7 @@ kernel::init::init_result component::init_kernel_space()
     if (mapped.is_err())
         return Err(init_error::NO_USABLE_MEMORY);
 
+    enable_no_execute();
     cpu::write_cr3(space.root());
     m_direct_end = mapped.unwrap_ref();
     memblock::set_limit(m_direct_end);
@@ -231,9 +232,18 @@ kernel::init::init_result component::init_kernel_space()
         return Err(init_error::NO_USABLE_MEMORY);
 
     tlb::flush_all_global();
-    cpu::write_cr0(cpu::read_cr0() | cpu::CR0_WRITE_PROTECT);
 
     m_kernel_space = address_space{space.root()};
+
+    return Ok();
+}
+
+kernel::init::init_result core_component::init_core()
+{
+    if (nx_supported() && !no_execute_active())
+        return Err(init_error::HARDWARE_UNSUPPORTED);
+
+    enable_core_paging_features();
 
     return Ok();
 }

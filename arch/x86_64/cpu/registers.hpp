@@ -74,6 +74,8 @@ inline constexpr u64 CR4_OS_XMM_EXCEPT = u64{1} << 10;
 inline constexpr u32 MSR_EFER = 0xC0000080;
 inline constexpr u64 EFER_NO_EXECUTE_ENABLE = u64{1} << 11;
 
+inline constexpr u32 MSR_GS_BASE = 0xC0000101;
+
 [[nodiscard]] inline u64 read_msr(u32 msr)
 {
     u32 low;

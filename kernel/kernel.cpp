@@ -14,10 +14,10 @@ namespace kernel {
 
 void kernel_main()
 {
-    kernel::init::run_init_graph_silent<kernel::platform::early_boot_roots>();
+    const auto bsp = kernel::platform::enter_bsp();
 
-    kernel::init::run_init_graph_or_halt<kernel::platform::boot_roots>(
-        kernel::platform::bsp_core());
+    kernel::init::run_init_graph_silent<kernel::platform::early_boot_roots>();
+    kernel::init::run_init_graph_or_halt<kernel::platform::boot_roots>(bsp);
 
     doom_os_start_application();
 

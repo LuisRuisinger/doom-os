@@ -1,23 +1,37 @@
 #ifndef DOOM_OS_ARCH_X86_64_CPU_CPU_HPP_
 #define DOOM_OS_ARCH_X86_64_CPU_CPU_HPP_
 
+#include <cstddef>
+
 #include "kernel/core/types.hpp"
 
 namespace kernel::arch::x86_64::cpu {
 
 using kernel::core::u32;
+using kernel::core::usize;
 
 static constexpr u32 MAX_CORE_COUNT = 64;
 static constexpr u32 BSP_LOGICAL_ID = 0;
+
+inline constexpr usize CACHE_LINE_SIZE = 64;
 
 struct core {
     u32 logical_id;
 };
 
-// BSP only until per-core GS exists.
+struct alignas(CACHE_LINE_SIZE) core_block {
+    core_block *self;
+    u32         logical_id;
+};
+
+core enter_core(u32 logical_id);
+
 [[nodiscard]] inline u32 current_core()
 {
-    return BSP_LOGICAL_ID;
+    u32 logical_id;
+    asm volatile("movl %%gs:%c1, %0" : "=r"(logical_id) : "i"(offsetof(core_block, logical_id)));
+
+    return logical_id;
 }
 
 struct cpuid_result {

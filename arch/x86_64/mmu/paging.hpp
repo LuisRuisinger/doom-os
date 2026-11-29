@@ -90,9 +90,9 @@ struct paging : kernel::arch::common::mmu::radix9<4> {
             entry |= USER;
         if (has(prot, page_prot::UNCACHED))
             entry |= CACHE_DISABLE | WRITE_THROUGH;
-        if (has(prot, page_prot::GLOBAL) && global_pages_enabled())
+        if (has(prot, page_prot::GLOBAL) && global_pages_supported())
             entry |= GLOBAL;
-        if (!has(prot, page_prot::EXEC) && nx_enabled())
+        if (!has(prot, page_prot::EXEC) && nx_supported())
             entry |= NO_EXECUTE;
 
         return entry;

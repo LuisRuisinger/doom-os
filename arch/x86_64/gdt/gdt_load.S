@@ -27,9 +27,7 @@ gdt_load:
     mov es, ax
     mov ss, ax
 
-    xor ax, ax
-    mov fs, ax
-    mov gs, ax
+    // FS/GS untouched: a selector load would clear the base set through the MSR.
 
     /*
      * Reload CS.

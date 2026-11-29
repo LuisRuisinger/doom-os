@@ -78,6 +78,21 @@ struct component
     }
 };
 
+struct core_component
+    : kernel::init::component<
+          core_component, kernel::init::no_resource, kernel::arch::x86_64::mmu::component> {
+    using scope = kernel::init::per_core;
+    static constexpr auto *name = "MMU_CORE";
+
+    static kernel::init::init_result init_core();
+
+    template <typename View>
+    static kernel::init::init_result init(View /*unused*/)
+    {
+        return init_core();
+    }
+};
+
 }  // namespace kernel::arch::x86_64::mmu
 
 #endif  // DOOM_OS_ARCH_X86_64_MMU_MMU_HPP_
