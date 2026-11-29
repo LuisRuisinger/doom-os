@@ -3,6 +3,7 @@
 
 #include "arch/x86_64/cpu/cpu.hpp"
 #include "arch/x86_64/cpu/per_core.hpp"
+#include "config/layout.h"
 #include "kernel/core/types.hpp"
 #include "kernel/init/component.hpp"
 
@@ -18,7 +19,7 @@ static constexpr u8 PRIVILEGE_STACK_COUNT = 3;
 static constexpr u8 INTERRUPT_STACK_COUNT = 7;
 static constexpr u8 NO_INTERRUPT_STACK = 0;
 
-static constexpr usize IST_STACK_SIZE = usize{16} * 1024;
+static constexpr usize IST_STACK_SIZE = DOOM_OS_IST_STACK_SIZE;
 
 enum class interrupt_stack : u8 {
     NONE = 0,
@@ -47,6 +48,14 @@ static_assert(__builtin_offsetof(segment, ist) == 36);
 static_assert(__builtin_offsetof(segment, io_map_base) == 102);
 
 static constexpr u16 IO_MAP_DISABLED_BASE = sizeof(segment);
+
+struct ist_tops {
+    u64 double_fault;
+    u64 nmi;
+    u64 machine_check;
+};
+
+void provide_ist(cpu::core core, ist_tops tops);
 
 class state {
     segment layout_m{};

@@ -61,4 +61,9 @@
  */
 #define DOOM_OS_EARLY_MAP_SIZE 0x40000000
 
+/*
+ * Size of every interrupt stack (#DF, NMI, #MC): the BSP's static ones and the APs' allocated ones.
+ */
+#define DOOM_OS_IST_STACK_SIZE 0x4000
+
 #endif /* DOOM_OS_CONFIG_LAYOUT_H_ */
