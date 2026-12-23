@@ -19,10 +19,17 @@ void kernel_main()
     kernel::init::run_init_graph_silent<kernel::platform::early_boot_roots>();
     kernel::init::run_init_graph_or_halt<kernel::platform::boot_roots>(bsp);
 
-    doom_os_start_application();
+    // all cores are online
+    // TLB shootdown
+    // ack
+    // snd registry command to each core
 
-    // just for kpanic testing
-    asm volatile("ud2");
+    doom_os_start_application();
+}
+
+bool kernel_ap_main(kernel::arch::x86_64::cpu::core core)
+{
+    return kernel::init::run_core_graph<kernel::platform::boot_roots>(core);
 }
 
 }  // namespace kernel

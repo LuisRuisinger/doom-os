@@ -20,8 +20,6 @@ class registry {
 
     constexpr registry() = default;
 
-    [[nodiscard]] bool contains(u32 apic_id) const;
-
     friend struct registry_component;
     friend class kernel::init::global_slot<registry_component>;
 

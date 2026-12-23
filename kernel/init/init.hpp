@@ -16,6 +16,9 @@ using kernel::core::usize;
 
 inline constexpr usize INIT_LOG_WIDTH = 80;
 
+template <typename Component>
+concept logs_during_init = requires { requires Component::logs; };
+
 class default_init_logger {
     usize column_m{};
 
@@ -44,9 +47,8 @@ class default_init_logger {
         kernel::debug::console_write(" ", 1);
     }
 
-public:
     template <typename Component, typename Backing>
-    void begin(Backing &backing)
+    void prefix(Backing &backing)
     {
         constexpr usize name_length = __builtin_strlen(Component::name);
 
@@ -59,16 +61,32 @@ public:
         }
     }
 
+public:
     template <typename Component, typename Backing>
-    void ok(Backing & /*unused*/)
+    void begin(Backing &backing)
     {
+        prefix<Component>(backing);
+
+        if constexpr (logs_during_init<Component>)
+            KPRINTLN("");
+    }
+
+    template <typename Component, typename Backing>
+    void ok(Backing &backing)
+    {
+        if constexpr (logs_during_init<Component>)
+            prefix<Component>(backing);
+
         align(sizeof("OK") - 1);
         KPRINTLN("\x1b[32mOK\x1b[0m");
     }
 
     template <typename Component, typename Backing>
-    void fail(Backing & /*unused*/, init_error error)
+    void fail(Backing &backing, init_error error)
     {
+        if constexpr (logs_during_init<Component>)
+            prefix<Component>(backing);
+
         align(sizeof("FAIL ()") - 1 + ::reflect::enum_name(error).size());
         KPRINTLN("\x1b[31mFAIL\x1b[0m ({})", error);
     }

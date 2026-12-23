@@ -2,6 +2,7 @@
 
 #include "arch/x86_64/cpu/registers.hpp"
 #include "kernel/mm/page.hpp"
+#include "kernel/runtime/memory.hpp"
 
 extern "C" const char smp_trampoline_start[];
 extern "C" const char smp_trampoline_end[];
@@ -34,7 +35,7 @@ constexpr u64 EFER_LONG_MODE_ACTIVE = u64{1} << 10;
 template <typename T>
 void store(u8 *window, const char *field, T value)
 {
-    __builtin_memcpy(window + (field - smp_trampoline_start), &value, sizeof(T));
+    memcpy(window + (field - smp_trampoline_start), &value, sizeof(T));
 }
 
 }  // namespace
@@ -58,18 +59,19 @@ kernel::init::init_result trampoline_component::install(
     if (window == nullptr)
         return Err(init_error::NO_USABLE_MEMORY);
 
-    __builtin_memset(window, 0, AREA_SIZE);
-    __builtin_memcpy(window, smp_trampoline_start, code_size);
+    memset(window, 0, AREA_SIZE);
+    memcpy(window, smp_trampoline_start, code_size);
 
-    auto       *pml4 = (window + PML4_OFFSET) as(u64 *);
-    auto       *pdpt = (window + PDPT_OFFSET) as(u64 *);
-    auto       *pd = (window + PD_OFFSET) as(u64 *);
-    const auto *kernel_pml4 = mmu::phy_to_vrt(mmu::kernel_space().root()) as(const u64 *);
-
+    auto *pml4 = (window + PML4_OFFSET) as(u64 *);
     pml4[0] = (area.base + PDPT_OFFSET) | paging::PRESENT | paging::WRITABLE;
+
+    auto *pdpt = (window + PDPT_OFFSET) as(u64 *);
     pdpt[0] = (area.base + PD_OFFSET) | paging::PRESENT | paging::WRITABLE;
+
+    auto *pd = (window + PD_OFFSET) as(u64 *);
     pd[0] = paging::PRESENT | paging::WRITABLE | paging::LARGE;
 
+    const auto *kernel_pml4 = mmu::phy_to_vrt(mmu::kernel_space().root()) as(const u64 *);
     for (usize slot = FIRST_KERNEL_SLOT; slot < paging::ENTRIES; ++slot)
         pml4[slot] = kernel_pml4[slot];
 
