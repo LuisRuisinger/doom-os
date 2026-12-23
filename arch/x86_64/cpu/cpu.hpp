@@ -8,12 +8,15 @@
 namespace kernel::arch::x86_64::cpu {
 
 using kernel::core::u32;
+using kernel::core::u64;
 using kernel::core::usize;
 
 static constexpr u32 MAX_CORE_COUNT = 64;
 static constexpr u32 BSP_LOGICAL_ID = 0;
 
 inline constexpr usize CACHE_LINE_SIZE = 64;
+
+inline constexpr u64 RFLAGS_INTERRUPT_ENABLE = u64{1} << 9;
 
 struct core {
     u32 logical_id;
@@ -54,6 +57,24 @@ struct cpuid_result {
 inline void relax()
 {
     asm volatile("pause");
+}
+
+[[nodiscard]] inline bool interrupts_enabled()
+{
+    u64 rflags;
+    asm volatile("pushfq; popq %0" : "=r"(rflags) : : "memory");
+
+    return (rflags & RFLAGS_INTERRUPT_ENABLE) != 0;
+}
+
+inline void disable_interrupts()
+{
+    asm volatile("cli" : : : "memory");
+}
+
+inline void enable_interrupts()
+{
+    asm volatile("sti" : : : "memory");
 }
 
 [[noreturn]] inline void halt()

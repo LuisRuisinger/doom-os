@@ -47,6 +47,14 @@ set_property(CACHE DOOM_OS_BOOT_PROTOCOL PROPERTY STRINGS multiboot2)
 option(DOOM_OS_HAS_MMU "Target provides a hardware MMU" ON)
 option(DOOM_OS_HAS_FPU "Target provides an FPU/SIMD state" ON)
 
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_lockdep_default ON)
+else()
+    set(_lockdep_default OFF)
+endif()
+
+option(DOOM_OS_LOCKDEP "Check the lock order at runtime, see kernel/sync/ranked_lock.hpp" ${_lockdep_default})
+
 doom_os_normalize_board(DOOM_OS_BOARD_ID "${DOOM_OS_BOARD}")
 doom_os_normalize_platform(DOOM_OS_PLATFORM_ID "${DOOM_OS_PLATFORM}")
 doom_os_normalize_architecture(DOOM_OS_ARCHITECTURE_ID "${DOOM_OS_ARCHITECTURE}")
@@ -93,14 +101,16 @@ if(NOT DOOM_OS_HAS_FPU)
             "Unsupported DOOM_OS_HAS_FPU=OFF. The current x86_64 core wiring enables the FPU.")
 endif()
 
-# One compile definition: DOOM_OS_PLATFORM_HEADER, read by platform/platform.hpp. The board,
-# architecture, MMU and FPU settings decide which sources are compiled; nothing in the tree branches
-# on them at preprocessing time, and a macro no source reads is a claim the build cannot check.
+# DOOM_OS_PLATFORM_HEADER is read by platform/platform.hpp, DOOM_OS_LOCKDEP by kernel/sync. The
+# board, architecture, MMU and FPU settings decide which sources are compiled; nothing in the tree
+# branches on them at preprocessing time, and a macro no source reads is a claim the build cannot
+# check.
 
 add_library(doom_os_config INTERFACE)
 
 target_compile_definitions(doom_os_config INTERFACE
-        DOOM_OS_PLATFORM_HEADER="platform/${DOOM_OS_PLATFORM_ID}/platform.hpp")
+        DOOM_OS_PLATFORM_HEADER="platform/${DOOM_OS_PLATFORM_ID}/platform.hpp"
+        $<$<BOOL:${DOOM_OS_LOCKDEP}>:DOOM_OS_LOCKDEP>)
 
 message(STATUS
         "DoomOS config: board=${DOOM_OS_BOARD_ID}, platform=${DOOM_OS_PLATFORM_ID}, "
