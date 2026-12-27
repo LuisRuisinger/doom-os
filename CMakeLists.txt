@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.23)
 
 # ==================================================================================================
 # DoomOS
@@ -119,10 +119,10 @@ include(FetchContent)
 set(BUILD_TESTING OFF)
 
 # Freestanding via __STDC_HOSTED__
-FetchContent_Declare(result
-        GIT_REPOSITORY https://github.com/LuisRuisinger/result.git
-        GIT_TAG 57046555b6db0adcb1c9ec1232919cab79397865)
-FetchContent_MakeAvailable(result)
+FetchContent_Declare(cpp_result
+        GIT_REPOSITORY https://github.com/LuisRuisinger/cpp_result.git
+        GIT_TAG v0.2.0)
+FetchContent_MakeAvailable(cpp_result)
 
 # Freestanding via __STDC_HOSTED__
 FetchContent_Declare(reflect
@@ -165,7 +165,7 @@ add_library(doom_os_driver_api INTERFACE)
 target_include_directories(doom_os_driver_api INTERFACE
         ${DOOM_OS_ROOT}/include)
 
-target_link_libraries(doom_os_driver_api INTERFACE doom_os_config lsr::result)
+target_link_libraries(doom_os_driver_api INTERFACE doom_os_config cpp::result)
 
 set(DOOM_OS_DRIVER_DIR "" CACHE STRING "External DoomOS driver directory")
 
@@ -259,7 +259,7 @@ target_include_directories(doom_os_libos PRIVATE
         ${DOOM_OS_ROOT}/include)
 target_link_libraries(doom_os_libos PRIVATE
         doom_os_config
-        lsr::result
+        cpp::result
         lsr::reflect)
 
 doom_os_configure_freestanding_target(doom_os_libos)
@@ -288,10 +288,10 @@ target_include_directories(kernel.elf PRIVATE
         ${DOOM_OS_ROOT}/include
         ${dlmalloc_SOURCE_DIR})
 
-# Hacky fix, given result and reflex default to the same namespace and their freestanding dependencies violate ODR
+# kernel/core/reflect.hpp and its users expect the library in namespace reflect
 target_compile_definitions(kernel.elf PRIVATE REFLECT_NAMESPACE=reflect)
 
-target_link_libraries(kernel.elf PRIVATE doom_os_config lsr::result lsr::reflect)
+target_link_libraries(kernel.elf PRIVATE doom_os_config cpp::result lsr::reflect)
 
 target_compile_options(kernel.elf PRIVATE
         -ffile-prefix-map=${DOOM_OS_ROOT}/=
