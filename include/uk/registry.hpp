@@ -9,25 +9,27 @@
 
 namespace uk::detail {
 
-[[noreturn]] void result_error(const char *message);
+[[noreturn]] void result_error(
+    const char *file, int line, const char *function, const char *message);
 
 }  // namespace uk::detail
 
-#ifndef RESULT_ERROR
-#    define RESULT_ERROR(message__) ::uk::detail::result_error(message__)
+#ifndef CPP_RESULT_ERROR
+#    define CPP_RESULT_ERROR(file__, line__, function__, message__) \
+        ::uk::detail::result_error(file__, line__, function__, message__)
 #endif
 
 // =================================================================================================
 // Third-party files
 // =================================================================================================
 
-#include <result/result.hpp>
+#include <cpp/result/result.hpp>
 
 namespace uk {
 
-using lsr::result::Err;
-using lsr::result::Ok;
-using lsr::result::Result;
+using cpp::result::Err;
+using cpp::result::Ok;
+using cpp::result::Result;
 
 // =================================================================================================
 // Driver records
