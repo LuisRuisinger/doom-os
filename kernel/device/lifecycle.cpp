@@ -11,9 +11,12 @@ namespace uk {
 
 namespace detail {
 
-[[noreturn]] void result_error(const char *message)
+[[noreturn]] void result_error(
+    const char *file, int line, const char *function, const char *message)
 {
-    KPANIC(message);
+    kernel::debug::panic_register_frame __panic_frame{};
+    DOOM_OS_KPANIC_CAPTURE();
+    kernel::debug::kpanic(message, &__panic_frame, file, line, function);
 }
 
 [[noreturn]] void panic_missing_capability(const capability_key &key)
