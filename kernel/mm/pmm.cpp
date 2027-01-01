@@ -10,7 +10,7 @@
 #include "kernel/core/utils/bits.hpp"
 #include "kernel/debug/kpanic.hpp"
 #include "kernel/mm/memblock.hpp"
-#include "kernel/sync/spinlock.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace kernel::mm::pmm {
 
@@ -25,6 +25,7 @@ using kernel::core::utils::bitmap;
 using kernel::core::utils::is_aligned;
 
 using frame_map = bitmap<>;
+using lock_guard = kernel::sync::guard<component>;
 
 constexpr usize FRAMES_PER_BLOCK = frames_in(page_size::SIZE_2M);
 constexpr usize WORDS_PER_BLOCK = FRAMES_PER_BLOCK / frame_map::BITS_PER_STORAGE_TYPE_INSTANCE;
@@ -47,7 +48,7 @@ u32       m_broken{NIL};
 
 // TODO
 // finer locking approach for more performance
-kernel::sync::spinlock m_lock{};
+constinit component::lock m_lock{};
 
 [[nodiscard]] paddr_t address_of(usize frame)
 {
@@ -204,9 +205,9 @@ void populate()
 
 }  // namespace
 
-Result<paddr_t, mm_error> alloc(page_size size)
+Result<paddr_t, mm_error> alloc(permit ctx, page_size size)
 {
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
     switch (size) {
         case page_size::SIZE_4K:
@@ -220,7 +221,7 @@ Result<paddr_t, mm_error> alloc(page_size size)
     return Err(mm_error::UNSUPPORTED_SIZE);
 }
 
-void free(page_size size, paddr_t base)
+void free(permit ctx, page_size size, paddr_t base)
 {
     const usize count = frames_in(size);
     const usize first = base >> FRAME_SHIFT;
@@ -229,7 +230,7 @@ void free(page_size size, paddr_t base)
         count > m_frame_count - first)
         KPANIC("pmm: invalid release of {} frames at {:#018X}", count, base);
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
     if (m_frames.find_set_in(first, count) != frame_map::NPOS)
         KPANIC("pmm: double free of {} frames at {:#018X}", count, base);

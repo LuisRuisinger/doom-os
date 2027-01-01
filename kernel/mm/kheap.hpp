@@ -7,13 +7,11 @@
 #include "kernel/core/types.hpp"
 #include "kernel/init/component.hpp"
 #include "kernel/mm/vmm.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace kernel::mm::kheap {
 
 using kernel::core::usize;
-
-[[nodiscard]] void *alloc(usize bytes, usize alignment = 2 * sizeof(void *));
-void free(void *ptr);
 
 struct component;
 
@@ -78,6 +76,15 @@ struct component
         return init_heap();
     }
 };
+
+using permit = component::permit;
+
+[[nodiscard]] void *alloc(permit ctx, usize bytes, usize alignment = 2 * sizeof(void *));
+void free(permit ctx, void *ptr);
+
+// For callers that hold no lock and cannot pass a proof, such as operator new.
+[[nodiscard]] void *alloc(usize bytes, usize alignment = 2 * sizeof(void *));
+void free(void *ptr);
 
 }  // namespace kernel::mm::kheap
 

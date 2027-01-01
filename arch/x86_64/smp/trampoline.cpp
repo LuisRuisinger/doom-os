@@ -71,7 +71,7 @@ kernel::init::init_result trampoline_component::install(
     auto *pd = (window + PD_OFFSET) as(u64 *);
     pd[0] = paging::PRESENT | paging::WRITABLE | paging::LARGE;
 
-    const auto *kernel_pml4 = mmu::phy_to_vrt(mmu::kernel_space().root()) as(const u64 *);
+    const auto *kernel_pml4 = mmu::phy_to_vrt(mmu::kernel_root()) as(const u64 *);
     for (usize slot = FIRST_KERNEL_SLOT; slot < paging::ENTRIES; ++slot)
         pml4[slot] = kernel_pml4[slot];
 

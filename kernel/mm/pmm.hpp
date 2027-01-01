@@ -7,14 +7,12 @@
 #include "kernel/init/component.hpp"
 #include "kernel/mm/memblock.hpp"
 #include "kernel/mm/page.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace kernel::mm::pmm {
 
 using kernel::core::paddr_t;
 using kernel::core::Result;
-
-[[nodiscard]] Result<paddr_t, mm_error> alloc(page_size size = page_size::SIZE_4K);
-void free(page_size size, paddr_t base);
 
 struct component : kernel::init::component<
                        component, kernel::init::no_resource, kernel::mm::memblock::component,
@@ -29,6 +27,11 @@ struct component : kernel::init::component<
         return init_allocator();
     }
 };
+
+using permit = component::permit;
+
+[[nodiscard]] Result<paddr_t, mm_error> alloc(permit ctx, page_size size = page_size::SIZE_4K);
+void free(permit ctx, page_size size, paddr_t base);
 
 }  // namespace kernel::mm::pmm
 

@@ -71,6 +71,11 @@ inline constexpr u64 CR4_PAGE_GLOBAL_ENABLE = u64{1} << 7;
 inline constexpr u64 CR4_OS_FXSR = u64{1} << 9;
 inline constexpr u64 CR4_OS_XMM_EXCEPT = u64{1} << 10;
 
+inline constexpr u32 MSR_APIC_BASE = 0x1B;
+inline constexpr u64 APIC_BASE_X2APIC = u64{1} << 10;
+inline constexpr u64 APIC_BASE_ENABLE = u64{1} << 11;
+inline constexpr u64 APIC_BASE_ADDRESS = 0x000FFFFFFFFFF000;
+
 inline constexpr u32 MSR_EFER = 0xC0000080;
 inline constexpr u64 EFER_NO_EXECUTE_ENABLE = u64{1} << 11;
 

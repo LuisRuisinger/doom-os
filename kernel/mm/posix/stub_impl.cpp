@@ -4,6 +4,7 @@
 #include "kernel/debug/kpanic.hpp"
 #include "kernel/mm/vmm.hpp"
 #include "kernel/runtime/memory.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 #include "posix/abi.hpp"
 
 namespace {
@@ -15,6 +16,7 @@ using kernel::core::utils::align_down;
 using kernel::core::utils::align_up;
 using kernel::mm::FRAME_SIZE;
 using kernel::mm::page_prot;
+using kernel::sync::irq_guard;
 
 namespace vmm = kernel::mm::vmm;
 
@@ -32,9 +34,10 @@ extern "C" void *mmap(void *address, size_t length, int protection, int flags, i
         return (-1) as(void *);
     }
 
-    const auto allocated = vmm::alloc(length, page_prot::KERNEL_DATA);
+    const auto allocated = vmm::alloc(irq_guard{}, length, page_prot::KERNEL_DATA);
 
     if (allocated.is_err()) {
+        vmm::reclaim();
         errno = ENOMEM;
         return (-1) as(void *);
     }
@@ -59,11 +62,13 @@ extern "C" void *mmap(void *address, size_t length, int protection, int flags, i
 
 extern "C" int munmap(void *address, size_t length)
 {
-    if (vmm::free(address, length).is_ok())
-        return 0;
+    if (vmm::free(irq_guard{}, address, length).is_err()) {
+        errno = EINVAL;
+        return -1;
+    }
 
-    errno = EINVAL;
-    return -1;
+    vmm::reclaim();
+    return 0;
 }
 
 extern "C" int mprotect(void *address, size_t length, int protection)

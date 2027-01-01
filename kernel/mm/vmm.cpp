@@ -1,11 +1,14 @@
 #include "kernel/mm/vmm.hpp"
 
+#include "arch/x86_64/mmu/address_space.hpp"
+#include "arch/x86_64/mmu/tlb.hpp"
 #include "kernel/core/cast.hpp"
-#include "kernel/core/utils/array.hpp"
 #include "kernel/core/utils/bits.hpp"
 #include "kernel/debug/kpanic.hpp"
 #include "kernel/mm/pmm.hpp"
-#include "kernel/sync/spinlock.hpp"
+#include "kernel/mm/range_tree.hpp"
+#include "kernel/sync/atomic.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace kernel::mm::vmm {
 
@@ -18,97 +21,78 @@ using kernel::core::Ok;
 using kernel::core::u64;
 using kernel::core::utils::align_down;
 using kernel::core::utils::align_up;
-using kernel::core::utils::array;
+using range_tree::range;
 
-constexpr usize MAX_ALLOCATIONS = 1024;
+using kernel::sync::atomic_ref;
+using kernel::sync::irq_guard;
+using kernel::sync::memory_order;
 
-struct allocation {
-    vaddr_t base;
-    u64     bytes;
+using lock_guard = kernel::sync::guard<component>;
+
+// The range includes the unmapped guard page after the allocation.
+struct allocation : range {
+    allocation *next;  // in m_pending or m_unused
 };
 
-kernel::sync::spinlock             m_lock{};
-array<allocation, MAX_ALLOCATIONS> m_allocations{};
-usize                              m_count = 0;
+constinit component::lock m_lock{};
 
-[[nodiscard]] vaddr_t gap_start(usize index)
+range      *m_allocations = nullptr;
+allocation *m_unused = nullptr;
+
+// Freed, but other cores may still reach the pages, so they stay in m_allocations as well. Taken
+// without the lock, so only accessed through atomic_ref.
+allocation *m_pending = nullptr;
+
+class pmm_tables {
+    pmm::permit m_ctx;
+
+public:
+    explicit pmm_tables(pmm::permit ctx)
+        : m_ctx(ctx)
+    {
+    }
+
+    [[nodiscard]] Result<paddr_t, mm_error> alloc_table() const
+    {
+        return pmm::alloc(m_ctx);
+    }
+};
+
+using address_space = mmu::address_space<pmm_tables>;
+
+// Must not outlive the guard.
+[[nodiscard]] address_space kernel_space(const lock_guard &guard)
 {
-    if (index == 0)
-        return mmu::VMALLOC_BASE;
-
-    const allocation &previous = m_allocations[index - 1];
-
-    return previous.base + previous.bytes + FRAME_SIZE;
+    return address_space{mmu::kernel_root(), pmm_tables{guard}};
 }
 
-[[nodiscard]] vaddr_t gap_end(usize index)
+// Maps fresh frames from end up to last. end moves along, also if that fails halfway.
+[[nodiscard]] Result<void, mm_error> back(
+    const lock_guard &guard, vaddr_t &end, vaddr_t last, page_prot prot)
 {
-    return index == m_count ? mmu::VMALLOC_BASE + mmu::VMALLOC_SIZE : m_allocations[index].base;
-}
-
-[[nodiscard]] Result<usize, mm_error> find_gap(u64 bytes)
-{
-    if (m_count == MAX_ALLOCATIONS)
-        return Err(mm_error::OUT_OF_MEMORY);
-
-    for (usize index = 0; index <= m_count; ++index)
-        if (gap_end(index) - gap_start(index) >= bytes + FRAME_SIZE)
-            return Ok(index);
-
-    return Err(mm_error::OUT_OF_MEMORY);
-}
-
-void insert(usize index, allocation entry)
-{
-    for (usize i = m_count; i > index; --i)
-        m_allocations[i] = m_allocations[i - 1];
-
-    m_allocations[index] = entry;
-    ++m_count;
-}
-
-void erase(usize index)
-{
-    for (usize i = index + 1; i < m_count; ++i)
-        m_allocations[i - 1] = m_allocations[i];
-
-    --m_count;
-}
-
-void release(vaddr_t base, u64 bytes)
-{
-    if (bytes == 0)
-        return;
-
-    const auto unmapped = mmu::kernel_space().unmap_range(
-        base,
-        bytes,
-        page_size::SIZE_4K,
-        [](const mapping &removed) { pmm::free(removed.size, removed.frame); });
-
-    if (unmapped.is_err())
-        KPANIC("vmm: allocation at {:#018X} is not fully mapped", base);
-}
-
-[[nodiscard]] Result<void, mm_error> back(vaddr_t base, u64 bytes, page_prot prot)
-{
-    for (u64 offset = 0; offset < bytes; offset += FRAME_SIZE) {
-        const auto frame = pmm::alloc();
-
-        if (frame.is_err()) {
-            release(base, offset);
-            return Err(frame.unwrap_err_ref());
-        }
-
-        const auto mapped =
-            mmu::kernel_space()
-                .map_range(base + offset, frame.unwrap_ref(), FRAME_SIZE, page_size::SIZE_4K, prot);
+    for (; end < last; end += FRAME_SIZE) {
+        const paddr_t frame = KTRY(pmm::alloc(guard));
+        const auto    mapped =
+            kernel_space(guard).map(end, frame, FRAME_SIZE, page_size::SIZE_4K, prot);
 
         if (mapped.is_err()) {
-            pmm::free(page_size::SIZE_4K, frame.unwrap_ref());
-            release(base, offset);
-            return Err(mapped.unwrap_err_ref());
+            pmm::free(guard, page_size::SIZE_4K, frame);
+            return mapped;
         }
+    }
+
+    return Ok();
+}
+
+// Fails on an allocation that is already hidden.
+[[nodiscard]] Result<void, mm_error> hide(const lock_guard &guard, allocation &entry)
+{
+    KTRY(kernel_space(guard).hide(entry.base, entry.end - FRAME_SIZE - entry.base));
+
+    const atomic_ref pending(m_pending);
+
+    entry.next = pending.load(memory_order::RELAXED);
+    while (!pending.compare_exchange_weak(entry.next, &entry)) {
     }
 
     return Ok();
@@ -116,46 +100,103 @@ void release(vaddr_t base, u64 bytes)
 
 }  // namespace
 
-Result<void *, mm_error> alloc(usize bytes, page_prot prot)
+Result<void *, mm_error> alloc(permit ctx, usize bytes, page_prot prot)
 {
     if (bytes == 0 || bytes > mmu::VMALLOC_SIZE)
         return Err(mm_error::INVALID_ADDRESS);
 
     const u64 size = align_up<u64>(bytes, FRAME_SIZE);
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
-    const usize   index = KTRY(find_gap(size));
-    const vaddr_t base = gap_start(index);
+    if (m_unused == nullptr) {
+        auto *fresh = phy_to_vrt(KTRY(pmm::alloc(guard))) as(allocation *);
 
-    KTRY(back(base, size, prot));
-    insert(index, {.base = base, .bytes = size});
+        for (usize i = 0; i < FRAME_SIZE / sizeof(allocation); ++i) {
+            fresh[i].next = m_unused;
+            m_unused = &fresh[i];
+        }
+    }
+
+    const vaddr_t base = range_tree::find_gap(
+        m_allocations,
+        mmu::VMALLOC_BASE,
+        mmu::VMALLOC_BASE + mmu::VMALLOC_SIZE,
+        size + FRAME_SIZE);
+
+    if (base == range_tree::NO_GAP)
+        return Err(mm_error::OUT_OF_MEMORY);
+
+    vaddr_t    end = base;
+    const auto backed = back(guard, end, base + size, prot);
+
+    if (end == base)
+        return Err(backed.unwrap_err_ref());
+
+    allocation &entry = *m_unused;
+
+    m_unused = entry.next;
+    entry = {
+        {.base = base, .end = end + FRAME_SIZE},
+        nullptr
+    };
+    m_allocations = range_tree::insert(m_allocations, entry);
+
+    if (backed.is_err()) {
+        KTRY(hide(guard, entry));
+        return Err(backed.unwrap_err_ref());
+    }
 
     return Ok(base as(void *));
 }
 
-Result<void, mm_error> free(void *ptr, usize bytes)
+Result<void, mm_error> free(permit ctx, void *ptr, usize bytes)
 {
     const vaddr_t base = ptr as(vaddr_t);
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
-    for (usize index = 0; index < m_count; ++index) {
-        const allocation &entry = m_allocations[index];
+    range *entry = range_tree::find(m_allocations, base);
 
-        if (entry.base != base)
-            continue;
+    if (entry == nullptr || entry->base != base ||
+        entry->end != base + align_up<u64>(bytes, FRAME_SIZE) + FRAME_SIZE)
+        return Err(mm_error::INVALID_ADDRESS);
 
-        if (entry.bytes != align_up<u64>(bytes, FRAME_SIZE))
-            return Err(mm_error::INVALID_ADDRESS);
+    return hide(guard, static_cast<allocation &>(*entry));
+}
 
-        release(entry.base, entry.bytes);
-        erase(index);
+void reclaim()
+{
+    const atomic_ref pending(m_pending);
 
-        return Ok();
+    // Most calls find nothing, and a plain read leaves the cache line with the other cores.
+    if (pending.load(memory_order::RELAXED) == nullptr)
+        return;
+
+    allocation *freed = pending.exchange(nullptr);
+
+    mmu::tlb::shootdown();
+
+    while (freed != nullptr) {
+        allocation &entry = *freed;
+
+        const irq_guard  irq;
+        const lock_guard guard(irq, m_lock);
+
+        const auto cleared = kernel_space(guard).clear(
+            entry.base,
+            entry.end - FRAME_SIZE - entry.base,
+            [&](paddr_t frame, page_size size) { pmm::free(guard, size, frame); });
+
+        if (cleared.is_err())
+            KPANIC("vmm: allocation at {:#018X} is not fully hidden", entry.base);
+
+        m_allocations = range_tree::erase(m_allocations, entry.base);
+
+        freed = entry.next;
+        entry.next = m_unused;
+        m_unused = &entry;
     }
-
-    return Err(mm_error::INVALID_ADDRESS);
 }
 
 Result<void, mm_error> protect(void *ptr, usize bytes, page_prot prot)
@@ -166,26 +207,31 @@ Result<void, mm_error> protect(void *ptr, usize bytes, page_prot prot)
     if (bytes == 0 || (first & (FRAME_SIZE - 1)) != 0 || last <= first)
         return Err(mm_error::INVALID_ADDRESS);
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    Result<void, mm_error> done = Err(mm_error::INVALID_ADDRESS);
 
-    for (usize index = 0; index < m_count; ++index) {
-        const allocation &entry = m_allocations[index];
+    {
+        const irq_guard  irq;
+        const lock_guard guard(irq, m_lock);
 
-        if (first >= entry.base && last <= entry.base + entry.bytes)
-            return mmu::kernel_space().protect_range(first, last - first, page_size::SIZE_4K, prot);
+        const range *entry = range_tree::find(m_allocations, first);
+
+        if (entry != nullptr && last <= entry->end - FRAME_SIZE)
+            done = kernel_space(guard).protect(first, last - first, prot);
     }
 
-    return Err(mm_error::INVALID_ADDRESS);
+    mmu::tlb::shootdown();
+
+    return done;
 }
 
-Result<mapping, mm_error> vrt_to_phy(vaddr_t va)
+Result<mapping, mm_error> vrt_to_phy(permit ctx, vaddr_t va)
 {
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
-    return mmu::kernel_space().translate(va);
+    return kernel_space(guard).translate(va);
 }
 
-Result<volatile void *, mm_error> map_mmio(paddr_t pa, usize bytes)
+Result<volatile void *, mm_error> map_mmio(permit ctx, paddr_t pa, usize bytes)
 {
     if (bytes == 0 || pa >= mmu::MMIO_MAP_SIZE || bytes > mmu::MMIO_MAP_SIZE - pa)
         return Err(mm_error::INVALID_ADDRESS);
@@ -194,15 +240,14 @@ Result<volatile void *, mm_error> map_mmio(paddr_t pa, usize bytes)
     const auto last = align_up<paddr_t>(pa + bytes, FRAME_SIZE);
 
     {
-        kernel::sync::spinlock_guard const guard(m_lock);
+        lock_guard const guard(ctx, m_lock);
 
-        KTRY(
-            mmu::kernel_space().map_range(
-                mmu::MMIO_MAP_BASE + first,
-                first,
-                last - first,
-                page_size::SIZE_4K,
-                page_prot::MMIO));
+        KTRY(kernel_space(guard).map(
+            mmu::MMIO_MAP_BASE + first,
+            first,
+            last - first,
+            page_size::SIZE_4K,
+            page_prot::MMIO));
     }
 
     return Ok((mmu::MMIO_MAP_BASE + pa) as(volatile void *));

@@ -77,6 +77,13 @@ inline void enable_interrupts()
     asm volatile("sti" : : : "memory");
 }
 
+// Sleeps, but answers interrupts.
+[[noreturn]] inline void idle()
+{
+    for (;;)
+        asm volatile("sti; hlt");
+}
+
 [[noreturn]] inline void halt()
 {
     for (;;)

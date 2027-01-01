@@ -7,6 +7,7 @@
 #include "kernel/debug/kprint.hpp"
 #include "kernel/kernel.hpp"
 #include "kernel/sync/atomic.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace kernel::arch::x86_64::smp {
 
@@ -21,6 +22,7 @@ using kernel::core::utils::array;
 using kernel::mm::mm_error;
 using kernel::mm::page_prot;
 using kernel::sync::atomic;
+using kernel::sync::irq_guard;
 using kernel::sync::memory_order;
 
 namespace vmm = kernel::mm::vmm;
@@ -51,13 +53,15 @@ array<atomic<u8>, cpu::MAX_CORE_COUNT> m_states;
 {
     array<u64, STACK_COUNT> tops;
     for (usize i = 0; i < STACK_COUNT; ++i) {
-        auto stack = vmm::alloc(STACK_SIZES[i], page_prot::KERNEL_DATA);
+        auto stack = vmm::alloc(irq_guard{}, STACK_SIZES[i], page_prot::KERNEL_DATA);
 
         // relase all previous allocated stacks (all or nothing)
         if (stack.is_err()) {
             for (usize j = 0; j < i; ++j)
-                (void) vmm::free((tops[j] - STACK_SIZES[j]) as(void *), STACK_SIZES[j]);
+                (void)
+                    vmm::free(irq_guard{}, (tops[j] - STACK_SIZES[j]) as(void *), STACK_SIZES[j]);
 
+            vmm::reclaim();
             return Err(stack.unwrap_err_ref());
         }
 
@@ -104,9 +108,13 @@ array<atomic<u8>, cpu::MAX_CORE_COUNT> m_states;
         clock.delay_us(POLL_US);
     }
 
-    // fail state capture
+    // fail state capture, unless the core got online just now
+    u8 state = core_state::OFFLINE as(u8);
+
+    if (!m_states[core.logical_id].compare_exchange(state, core_state::FAILED as(u8)))
+        return state == core_state::ONLINE as(u8);
+
     lapic::send_init_ipi(apic_id);
-    m_states[core.logical_id].store(core_state::FAILED as(u8), memory_order::RELEASE);
 
     return false;
 }
@@ -117,6 +125,8 @@ kernel::init::init_result bringup_component::start_all(
     const registry &cores, const trampoline &entry, const tsc::clock &clock)
 {
     m_states[cpu::BSP_LOGICAL_ID].store(core_state::ONLINE as(u8), memory_order::RELEASE);
+    lapic::go_online();
+    mmu::tlb::flush();
 
     u32 online = 1;  // BSP
     for (u32 id = 1; id < cores.count(); ++id)
@@ -142,6 +152,14 @@ extern "C" void smp_ap_entry(kernel::core::u32 id)
     const auto state =
         kernel::kernel_ap_main(core) ? x86::smp::core_state::ONLINE : x86::smp::core_state::FAILED;
 
-    x86::smp::m_states[id].store(state as(kernel::core::u8), kernel::sync::memory_order::RELEASE);
-    x86::cpu::halt();  // TODO scheduler registry
+    auto seen = x86::smp::core_state::OFFLINE as(kernel::core::u8);
+
+    // A core that failed or was given up on must not go online, every shootdown would wait for it.
+    if (!x86::smp::m_states[id].compare_exchange(seen, state as(kernel::core::u8)) ||
+        state == x86::smp::core_state::FAILED)
+        x86::cpu::halt();
+
+    x86::lapic::go_online();
+    x86::mmu::tlb::flush();
+    x86::cpu::idle();  // TODO scheduler registry
 }

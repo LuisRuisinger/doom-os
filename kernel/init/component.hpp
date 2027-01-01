@@ -6,6 +6,16 @@
 #include "kernel/core/result.hpp"
 #include "kernel/core/types.hpp"
 
+namespace kernel::sync {
+
+template <typename Owner>
+class ranked_spinlock;
+
+template <typename Owner>
+class may_lock;
+
+}  // namespace kernel::sync
+
 namespace kernel::init {
 
 using kernel::core::Result;
@@ -93,6 +103,10 @@ public:
     using self = Self;
     using resource = Resource;
     using deps = type_list<Deps...>;
+
+    // see kernel/sync/ranked_lock.hpp
+    using lock = kernel::sync::ranked_spinlock<Self>;
+    using permit = kernel::sync::may_lock<Self>;
 
 protected:
     template <typename View>

@@ -3,13 +3,14 @@
 #include <algorithm>
 
 #include "arch/x86_64/cpu/boot_stack.hpp"
+#include "arch/x86_64/cpu/cpu.hpp"
 #include "arch/x86_64/cpu/registers.hpp"
+#include "arch/x86_64/mmu/address_space.hpp"
 #include "kernel/boot/boot_info.hpp"
 #include "kernel/core/cast.hpp"
 #include "kernel/core/utils/array.hpp"
 #include "kernel/core/utils/bits.hpp"
 #include "kernel/mm/memblock.hpp"
-#include "kernel/mm/pmm.hpp"
 
 namespace kernel::arch::x86_64::mmu {
 
@@ -17,7 +18,7 @@ namespace {
 
 using kernel::core::Err;
 using kernel::core::Ok;
-using kernel::core::uptr;
+using kernel::core::u32;
 using kernel::core::utils::align_down;
 using kernel::core::utils::align_up;
 using kernel::core::utils::array;
@@ -28,7 +29,12 @@ constexpr vaddr_t KERNEL_BASE = DOOM_OS_KERNEL_VMA;
 constexpr u64 PAGE_4K = bytes_in(page_size::SIZE_4K);
 constexpr u64 PAGE_2M = bytes_in(page_size::SIZE_2M);
 constexpr u64 PAGE_1G = bytes_in(page_size::SIZE_1G);
-constexpr u64 PML4_SPAN = u64{1} << 39;
+constexpr u64 PML4_SPAN = PT_SPAN(paging, paging::LEVELS - 1);
+
+constexpr u32 CPUID_EXTENDED = 0x80000000;
+constexpr u32 EDX_GLOBAL_PAGES = u32{1} << 13;
+constexpr u32 EDX_NO_EXECUTE = u32{1} << 20;
+constexpr u32 EDX_GIB_PAGES = u32{1} << 26;
 
 static_assert(KERNEL_BASE % PAGE_1G == 0);
 static_assert(DIRECT_MAP_BASE % PML4_SPAN == 0 && DIRECT_MAP_SIZE % PAGE_2M == 0);
@@ -41,217 +47,136 @@ struct alignas(PAGE_4K) table {
 };
 
 table m_pml4{};
-table m_kernel_pdpt{};
-table m_kernel_pd{};
 
-address_space m_kernel_space{};
-paddr_t       m_direct_end = DOOM_OS_EARLY_MAP_SIZE;
+paddr_t m_direct_end = DOOM_OS_EARLY_MAP_SIZE;
 
 extern "C" char kernel_end[];
 extern "C" char __text_start[];
-extern "C" char __text_end[];
 extern "C" char __rodata_start[];
-extern "C" char __rodata_end[];
 extern "C" char __data_rel_ro_start[];
 
-[[nodiscard]] paddr_t image_phys(const void *address)
-{
-    return address as(uptr) - KERNEL_BASE;
-}
+struct section {
+    const char *first;
+    const char *last;
+    page_prot   prot;
+};
 
-[[nodiscard]] bool in_image(paddr_t phys)
-{
-    return phys >= kernel_physical_start as(uptr) && phys < kernel_physical_end as(uptr);
-}
-
-[[nodiscard]] paddr_t zeroed(paddr_t phys)
-{
-    u64 *table = kernel_env::at(phys);
-
-    for (usize i = 0; i < paging::ENTRIES; ++i)
-        table[i] = 0;
-
-    return phys;
-}
-
-struct boot_env : kernel_env {
+struct memblock_tables {
     [[nodiscard]] static Result<paddr_t, mm_error> alloc_table()
     {
-        return kernel::mm::memblock::alloc(PAGE_4K).map(zeroed);
-    }
-
-    static void free_table(paddr_t phys)
-    {
-        if (!in_image(phys))
-            kernel::mm::memblock::free(phys, PAGE_4K);
+        return kernel::mm::memblock::alloc(PAGE_4K);
     }
 };
 
-static_assert(kernel::arch::common::mmu::page_env<boot_env>);
-
-using boot_space = kernel::arch::common::mmu::radix_tree<paging, boot_env>;
-
-[[nodiscard]] vaddr_t symbol(const char *address)
+// Fills m_pml4 and returns the end of the direct map.
+[[nodiscard]] Result<paddr_t, mm_error> map_kernel()
 {
-    return address as(uptr);
-}
+    const address_space<memblock_tables> space{kernel_root()};
 
-[[nodiscard]] u64 kernel_window_size()
-{
-    return align_up<u64>(kernel_physical_end as(uptr), PAGE_2M);
-}
+    paddr_t direct_end = 0;
 
-void link_tables()
-{
-    m_pml4.entries[0] = 0;
-
-    m_pml4.entries[paging::index(4, KERNEL_BASE)] = paging::table_entry(image_phys(&m_kernel_pdpt));
-    m_kernel_pdpt.entries[paging::index(3, KERNEL_BASE)] =
-        paging::table_entry(image_phys(&m_kernel_pd));
-}
-
-void fill_2m(table &pd, vaddr_t va, paddr_t pa, u64 length, page_prot prot)
-{
-    for (u64 offset = 0; offset < length; offset += PAGE_2M)
-        pd.entries[paging::index(2, va + offset)] =
-            paging::leaf_entry(pa + offset, page_size::SIZE_2M, prot);
-}
-
-[[nodiscard]] Result<paddr_t, mm_error> map_direct(
-    const boot_space &space, const kernel::boot::info &boot)
-{
-    paddr_t mapped = 0;
-
-    for (const auto &region : boot.memory_map) {
+    for (const auto &region : kernel::boot::boot_info::current().memory_map) {
         if (region.kind == kernel::boot::memory_kind::DEFECTIVE || region.length == 0 ||
             region.base >= DIRECT_MAP_SIZE)
             continue;
 
-        const paddr_t end = region.length > DIRECT_MAP_SIZE - region.base
-                                ? DIRECT_MAP_SIZE
-                                : region.base + region.length;
-        const auto    first = align_down<paddr_t>(region.base, PAGE_2M);
-        const auto    last = align_up<paddr_t>(end, PAGE_2M);
+        const u64  length = std::min(region.length, DIRECT_MAP_SIZE - region.base);
+        const auto first = align_down<paddr_t>(region.base, PAGE_2M);
+        const auto last = align_up<paddr_t>(region.base + length, PAGE_2M);
 
-        KTRY(space.map_range(
+        KTRY(space.map(
             DIRECT_MAP_BASE + first,
             first,
             last - first,
             page_size::SIZE_2M,
             page_prot::KERNEL_DATA));
 
-        mapped = std::max(mapped, last);
+        direct_end = std::max(direct_end, last);
     }
 
-    return Ok(mapped);
-}
-
-[[nodiscard]] Result<void, mm_error> protect_region(
-    const boot_space &space, const char *first, const char *last, page_prot prot)
-{
-    const auto start = align_down<vaddr_t>(symbol(first), PAGE_4K);
-    const auto end = align_up<vaddr_t>(symbol(last), PAGE_4K);
-
-    return space.protect_range(start, end - start, page_size::SIZE_4K, prot);
-}
-
-[[nodiscard]] Result<void, mm_error> protect_image(const boot_space &space)
-{
-    KTRY(protect_region(space, __data_rel_ro_start, kernel_end, page_prot::KERNEL_DATA));
-    KTRY(protect_region(space, __rodata_start, __rodata_end, page_prot::KERNEL_RODATA));
-    KTRY(protect_region(space, __text_start, __text_end, page_prot::KERNEL_TEXT));
-
-    const auto    image_first = align_down<vaddr_t>(symbol(__text_start), PAGE_4K);
-    const auto    image_last = align_up<vaddr_t>(symbol(kernel_end), PAGE_4K);
-    const vaddr_t window_last = KERNEL_BASE + kernel_window_size();
-
-    if (image_first > KERNEL_BASE)
-        KTRY(space.unmap_range(KERNEL_BASE, image_first - KERNEL_BASE, page_size::SIZE_4K));
-
-    if (window_last > image_last)
-        KTRY(space.unmap_range(image_last, window_last - image_last, page_size::SIZE_4K));
-
-    const array<const char *, 4> guards{
-        boot_stack_guard,
-        boot_ist_double_fault_guard,
-        boot_ist_nmi_guard,
-        boot_ist_machine_check_guard,
+    const array<section, 3> image{
+        section{.first = __text_start,        .last = __rodata_start, .prot = page_prot::KERNEL_TEXT},
+        section{
+                .first = __rodata_start,
+                .last = __data_rel_ro_start,
+                .prot = page_prot::KERNEL_RODATA                                                    },
+        section{.first = __data_rel_ro_start, .last = kernel_end,     .prot = page_prot::KERNEL_DATA},
     };
 
-    for (const char *guard : guards)
-        KTRY(space.unmap_range(symbol(guard), PAGE_4K, page_size::SIZE_4K));
+    for (const auto &[first, last, prot] : image) {
+        const auto va = first as(vaddr_t);
+        const auto            length = align_up<u64>((last as(vaddr_t)) - va, PAGE_4K);
 
-    return Ok();
+        KTRY(space.map(va, va - KERNEL_BASE, length, page_size::SIZE_2M, prot));
+    }
+
+    for (const char *guard : array<const char *, 4>{
+             boot_stack_guard,
+             boot_ist_double_fault_guard,
+             boot_ist_nmi_guard,
+             boot_ist_machine_check_guard,
+         })
+        KTRY(space.hide(guard as(vaddr_t), PAGE_4K));
+
+    return Ok(direct_end);
 }
 
 }  // namespace
 
-Result<paddr_t, mm_error> kernel_env::alloc_table()
+void *phy_to_vrt(paddr_t phys)
 {
-    return kernel::mm::pmm::alloc().map(zeroed);
+    return phys < m_direct_end ? (DIRECT_MAP_BASE + phys) as(void *) : nullptr;
 }
 
-void kernel_env::free_table(paddr_t phys)
+paddr_t kernel_root()
 {
-    if (!in_image(phys))
-        kernel::mm::pmm::free(page_size::SIZE_4K, phys);
-}
-
-paddr_t direct_map_end()
-{
-    return m_direct_end;
-}
-
-address_space &kernel_space()
-{
-    return m_kernel_space;
+    return (&m_pml4 as(vaddr_t)) - KERNEL_BASE;
 }
 
 kernel::init::init_result component::init_kernel_space()
 {
-    namespace cpu = kernel::arch::x86_64::cpu;
-    namespace memblock = kernel::mm::memblock;
+    const u32 basic = cpu::cpuid(1).edx;
+    const u32 extended =
+        cpu::cpuid(CPUID_EXTENDED).eax > CPUID_EXTENDED ? cpu::cpuid(CPUID_EXTENDED + 1).edx : 0;
 
-    const boot_space space{image_phys(&m_pml4)};
+    m_features = {
+        .no_execute = (extended & EDX_NO_EXECUTE) != 0,
+        .global_pages = (basic & EDX_GLOBAL_PAGES) != 0,
+        .gib_pages = (extended & EDX_GIB_PAGES) != 0,
+    };
 
-    detect_paging_features();
-    link_tables();
+    kernel::mm::memblock::remove(DIRECT_MAP_SIZE, ~paddr_t{0} - DIRECT_MAP_SIZE);
 
-    fill_2m(
-        m_kernel_pd,
-        KERNEL_BASE,
-        0,
-        kernel_window_size(),
-        page_prot::WRITE | page_prot::EXEC | page_prot::GLOBAL);
+    const auto direct_end = map_kernel();
 
-    memblock::remove(DIRECT_MAP_SIZE, ~paddr_t{0} - DIRECT_MAP_SIZE);
+    // Mapped here because the VMM depends on the LAPIC, not the other way round.
+    const address_space<memblock_tables> space{kernel_root()};
+    const paddr_t lapic = cpu::read_msr(cpu::MSR_APIC_BASE) & cpu::APIC_BASE_ADDRESS;
 
-    const auto mapped = map_direct(space, kernel::boot::boot_info::current());
-
-    if (mapped.is_err())
+    if (direct_end.is_err() ||
+        space.map(MMIO_MAP_BASE + lapic, lapic, PAGE_4K, page_size::SIZE_4K, page_prot::MMIO)
+            .is_err())
         return Err(init_error::NO_USABLE_MEMORY);
 
-    enable_no_execute();
-    cpu::write_cr3(space.root());
-    m_direct_end = mapped.unwrap_ref();
-    memblock::set_limit(m_direct_end);
+    if (m_features.no_execute)
+        cpu::write_msr(cpu::MSR_EFER, cpu::read_msr(cpu::MSR_EFER) | cpu::EFER_NO_EXECUTE_ENABLE);
 
-    if (protect_image(space).is_err())
-        return Err(init_error::NO_USABLE_MEMORY);
-
-    tlb::flush_all_global();
-
-    m_kernel_space = address_space{space.root()};
+    cpu::write_cr3(kernel_root());  // CR4.PGE is still off, so this empties the TLB
+    m_direct_end = direct_end.unwrap_ref();
+    kernel::mm::memblock::set_limit(m_direct_end);
 
     return Ok();
 }
 
 kernel::init::init_result core_component::init_core()
 {
-    if (nx_supported() && !no_execute_active())
+    if (m_features.no_execute && (cpu::read_msr(cpu::MSR_EFER) & cpu::EFER_NO_EXECUTE_ENABLE) == 0)
         return Err(init_error::HARDWARE_UNSUPPORTED);
 
-    enable_core_paging_features();
+    if (m_features.global_pages)
+        cpu::write_cr4(cpu::read_cr4() | cpu::CR4_PAGE_GLOBAL_ENABLE);
+
+    cpu::write_cr0(cpu::read_cr0() | cpu::CR0_WRITE_PROTECT);
 
     return Ok();
 }

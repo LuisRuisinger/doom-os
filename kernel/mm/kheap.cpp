@@ -7,29 +7,40 @@
 #include "kernel/mm/page.hpp"
 #include "kernel/mm/vmm.hpp"
 #include "kernel/runtime/memory.hpp"
-#include "kernel/sync/spinlock.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace {
 
 using kernel::core::uptr;
 using kernel::core::usize;
 using kernel::mm::page_prot;
+using kernel::mm::kheap::component;
+using kernel::mm::kheap::permit;
+using kernel::sync::assume_held;
+using kernel::sync::irq_guard;
+
+using lock_guard = kernel::sync::guard<component>;
 
 namespace vmm = kernel::mm::vmm;
 
 constexpr usize NATURAL_ALIGNMENT = 2 * sizeof(void *);
 
-constinit bool         m_heap_ready = false;
-kernel::sync::spinlock m_lock{};
+constinit bool            m_heap_ready = false;
+constinit component::lock m_lock{};
 
+// dlmalloc calls these with the heap lock held.
 void *heap_mmap(usize bytes)
 {
-    return vmm::alloc(bytes, page_prot::KERNEL_DATA).unwrap_or((~uptr{0}) as(void *));
+    assume_held<component> const heap;
+
+    return vmm::alloc(heap, bytes, page_prot::KERNEL_DATA).unwrap_or((~uptr{0}) as(void *));
 }
 
 int heap_munmap(void *ptr, usize bytes)
 {
-    return vmm::free(ptr, bytes).is_ok() ? 0 : -1;
+    assume_held<component> const heap;
+
+    return vmm::free(heap, ptr, bytes).is_ok() ? 0 : -1;
 }
 
 [[noreturn]] void corrupted()
@@ -86,12 +97,12 @@ static size_t dlmalloc_usable_size(void * /*mem*/);
 
 namespace {
 
-void *allocate_unchecked(usize bytes, usize alignment)
+void *allocate_unchecked(permit ctx, usize bytes, usize alignment)
 {
     if (bytes == 0)
         return nullptr;
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
     if (alignment <= NATURAL_ALIGNMENT)
         return dlmalloc(bytes);
@@ -99,12 +110,12 @@ void *allocate_unchecked(usize bytes, usize alignment)
     return dlmemalign(alignment, bytes);
 }
 
-void deallocate_unchecked(void *ptr)
+void deallocate_unchecked(permit ctx, void *ptr)
 {
     if (ptr == nullptr)
         return;
 
-    kernel::sync::spinlock_guard const guard(m_lock);
+    lock_guard const guard(ctx, m_lock);
 
     dlfree(ptr);
 }
@@ -113,15 +124,15 @@ void deallocate_unchecked(void *ptr)
 
 namespace kernel::mm::kheap {
 
-void *alloc(usize bytes, usize alignment)
+void *alloc(permit ctx, usize bytes, usize alignment)
 {
     if (!m_heap_ready)
         KPANIC("kernel heap used before KHEAP init");
 
-    return allocate_unchecked(bytes, alignment);
+    return allocate_unchecked(ctx, bytes, alignment);
 }
 
-void free(void *ptr)
+void free(permit ctx, void *ptr)
 {
     if (ptr == nullptr)
         return;
@@ -129,17 +140,37 @@ void free(void *ptr)
     if (!m_heap_ready)
         KPANIC("kernel heap freed before KHEAP init");
 
-    deallocate_unchecked(ptr);
+    deallocate_unchecked(ctx, ptr);
+}
+
+void *alloc(usize bytes, usize alignment)
+{
+    void *ptr = alloc(irq_guard{}, bytes, alignment);
+
+    vmm::reclaim();
+
+    return ptr;
+}
+
+void free(void *ptr)
+{
+    free(irq_guard{}, ptr);
+    vmm::reclaim();
 }
 
 void *heap_access::allocate(usize bytes, usize alignment)
 {
-    return allocate_unchecked(bytes, alignment);
+    void *ptr = allocate_unchecked(irq_guard{}, bytes, alignment);
+
+    vmm::reclaim();
+
+    return ptr;
 }
 
 void heap_access::deallocate(void *ptr)
 {
-    deallocate_unchecked(ptr);
+    deallocate_unchecked(irq_guard{}, ptr);
+    vmm::reclaim();
 }
 
 kernel::init::init_result component::init_heap()

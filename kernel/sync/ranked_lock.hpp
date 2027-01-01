@@ -32,6 +32,11 @@
  * A function that takes its component's lock asks its caller for a may_lock<component>. A function
  * that needs the lock to be held already asks for the guard itself.
  *
+ * A component starts with one lock, private to its .cpp, and is split only once measurements show
+ * that cores wait for it. A core holds at most one of a component's locks at a time: to move
+ * something between two objects, take it out under the first lock, release that, and put it in
+ * under the second.
+ *
  * Two mistakes still compile, and only lockdep finds them, at runtime:
  * - Passing on an older proof while a newer guard is alive. Always pass the newest one.
  * - Opening an irq_guard below a function that already holds a lock.
@@ -215,6 +220,8 @@ public:
  *
  * Restores the previous state instead of turning interrupts on, since all of boot runs with them
  * off. That is also why "interrupts are off" never means "a lock is held".
+ *
+ * For a single call, pass a temporary: vmm::alloc(irq_guard{}, ...) restores them right after it.
  *
  * @pre The core holds no lock. Unchecked without lockdep.
  */

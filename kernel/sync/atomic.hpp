@@ -522,6 +522,7 @@ class atomic_ref {
         "kernel::sync::atomic_ref<T> currently requires a non-cv integral or pointer T");
 
     static_assert(
+        // NOLINTNEXTLINE(bugprone-sizeof-expression) - T may be a pointer
         __atomic_always_lock_free(sizeof(T), nullptr),
         "kernel::sync::atomic_ref<T> requires always-lock-free T");
 

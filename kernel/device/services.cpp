@@ -7,6 +7,7 @@
 #include "kernel/debug/kprint.hpp"
 #include "kernel/mm/kheap.hpp"
 #include "kernel/mm/vmm.hpp"
+#include "kernel/sync/ranked_lock.hpp"
 
 namespace uk::services {
 
@@ -37,7 +38,8 @@ void free(void *ptr)
 
 volatile void *map_mmio(paddr_t physical_base, usize size)
 {
-    return kernel::mm::vmm::map_mmio(physical_base, size).unwrap_or(nullptr);
+    return kernel::mm::vmm::map_mmio(kernel::sync::irq_guard{}, physical_base, size)
+        .unwrap_or(nullptr);
 }
 
 bool register_irq(u32 vector, irq_handler handler, void *context)
