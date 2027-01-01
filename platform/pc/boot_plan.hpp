@@ -21,10 +21,10 @@ namespace kernel::platform {
 using early_boot_roots = kernel::init::type_list<pc::early_console::component>;
 
 using boot_roots = kernel::init::type_list<
-    kernel::arch::x86_64::idt::core_component, kernel::arch::x86_64::cpu::fpu_component,
-    kernel::arch::x86_64::mmu::core_component, kernel::arch::x86_64::lapic::core_component,
-    kernel::arch::x86_64::tsc::component, kernel::runtime::component,
-    kernel::arch::x86_64::smp::bringup_component>;
+    kernel::arch::x86_64::exceptions::component, kernel::arch::x86_64::idt::core_component,
+    kernel::arch::x86_64::cpu::fpu_component, kernel::arch::x86_64::mmu::core_component,
+    kernel::arch::x86_64::lapic::core_component, kernel::arch::x86_64::tsc::component,
+    kernel::runtime::component, kernel::arch::x86_64::smp::bringup_component>;
 
 inline kernel::arch::x86_64::cpu::core enter_bsp()
 {

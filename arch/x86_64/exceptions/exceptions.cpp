@@ -1,21 +1,15 @@
 
 #include "arch/x86_64/exceptions/exceptions.hpp"
 
-#include <utility>
-
 #include "arch/x86_64/cpu/cpu.hpp"
 #include "arch/x86_64/cpu/registers.hpp"
 #include "arch/x86_64/idt/idt.hpp"
 #include "arch/x86_64/tss/tss.hpp"
 #include "kernel/core/cast.hpp"
-#include "kernel/core/utils/array.hpp"
 #include "kernel/debug/kpanic.hpp"
 #include "kernel/debug/kprint.hpp"
 
 namespace kernel::arch::x86_64::exceptions {
-
-extern "C" const kernel::arch::x86_64::idt::handler
-    x86_64_exception_stub_table[CPU_EXCEPTION_COUNT];
 
 static constexpr const char *EXCEPTION_NAMES[CPU_EXCEPTION_COUNT] = {
     "#DE divide error",
@@ -59,40 +53,6 @@ const char *exception_name(u8 vector)
     return vector < CPU_EXCEPTION_COUNT ? EXCEPTION_NAMES[vector] : "unknown exception";
 }
 
-#define DOOM_OS_CPU_EXCEPTION_VECTORS(X) \
-    X(0, fault_exception_type)           \
-    X(1, debug_exception_type)           \
-    X(2, nmi_exception_type)             \
-    X(3, trap_exception_type)            \
-    X(4, trap_exception_type)            \
-    X(5, fault_exception_type)           \
-    X(6, fault_exception_type)           \
-    X(7, fault_exception_type)           \
-    X(8, double_fault_exception_type)    \
-    X(9, fault_exception_type)           \
-    X(10, fault_exception_type)          \
-    X(11, fault_exception_type)          \
-    X(12, fault_exception_type)          \
-    X(13, fault_exception_type)          \
-    X(14, fault_exception_type)          \
-    X(15, reserved_exception_type)       \
-    X(16, fault_exception_type)          \
-    X(17, fault_exception_type)          \
-    X(18, machine_check_exception_type)  \
-    X(19, fault_exception_type)          \
-    X(20, fault_exception_type)          \
-    X(21, fault_exception_type)          \
-    X(22, reserved_exception_type)       \
-    X(23, reserved_exception_type)       \
-    X(24, reserved_exception_type)       \
-    X(25, reserved_exception_type)       \
-    X(26, reserved_exception_type)       \
-    X(27, reserved_exception_type)       \
-    X(28, fault_exception_type)          \
-    X(29, fault_exception_type)          \
-    X(30, fault_exception_type)          \
-    X(31, reserved_exception_type)
-
 static constexpr bool exception_has_error_code(u8 vector)
 {
     switch (vector) {
@@ -112,23 +72,16 @@ static constexpr bool exception_has_error_code(u8 vector)
     }
 }
 
-static void validate_exception_frame(const exception_frame &frame)
-{
-    if (frame.vector >= CPU_EXCEPTION_COUNT)
-        panic_unhandled_exception(frame);
-
-    const auto vector = frame.vector as(u8);
-    if (!exception_has_error_code(vector) && frame.error_code != 0)
-        KPANIC(
-            "[exception] malformed frame vector={} unexpected error={:#018X}",
-            vector,
-            frame.error_code);
-}
-
-static void validate_handler_vector(const exception_frame &frame, u8 expected)
+static void validate_exception_frame(const exception_frame &frame, u8 expected)
 {
     if (frame.vector != expected)
         KPANIC("[exception] handler/vector mismatch expected={} actual={}", expected, frame.vector);
+
+    if (!exception_has_error_code(expected) && frame.error_code != 0)
+        KPANIC(
+            "[exception] malformed frame vector={} unexpected error={:#018X}",
+            expected,
+            frame.error_code);
 }
 
 static void capture_ambient_registers(kernel::debug::panic_register_frame &out)
@@ -172,8 +125,6 @@ static kernel::debug::panic_register_frame panic_frame_from(const exception_fram
     return __panic_frame;
 }
 
-static constexpr u64 PAGE_FAULT_VECTOR = 14;
-
 struct page_fault_cause {
     bool protection_violation;
     bool write;
@@ -207,7 +158,7 @@ static page_fault_cause decode_page_fault(u64 error_code)
     auto dump = panic_frame_from(frame);
 
     // capture_ambient_registers already read CR2, which is where the #PF address lives.
-    if (vector == PAGE_FAULT_VECTOR) {
+    if (vector == PAGE_FAULT) {
         KPANIC_WITH_FRAME(
             dump,
             "[exception] {} address={:#018X} error={:#x} cause={}",
@@ -225,21 +176,16 @@ static page_fault_cause decode_page_fault(u64 error_code)
         frame.error_code);
 }
 
-enum class exception_gate : u8 {
-    INTERRUPT,
-    TRAP,
-};
-
 struct fault_exception_type {
     static constexpr auto interrupt_stack = kernel::arch::x86_64::tss::interrupt_stack::NONE;
-    static constexpr auto gate = exception_gate::INTERRUPT;
+    static constexpr auto gate = idt::gate_type::INTERRUPT;
 
     template <u8 Vector>
     static void handle(cpu::core this_core [[maybe_unused]], exception_frame &frame)
     {
         static_assert(Vector < CPU_EXCEPTION_COUNT);
 
-        validate_handler_vector(frame, Vector);
+        validate_exception_frame(frame, Vector);
         panic_unhandled_exception(frame);
     }
 };
@@ -249,7 +195,7 @@ struct debug_exception_type : fault_exception_type {};
 struct reserved_exception_type : fault_exception_type {};
 
 struct trap_exception_type : fault_exception_type {
-    static constexpr auto gate = exception_gate::TRAP;
+    static constexpr auto gate = idt::gate_type::TRAP;
 };
 
 template <typename Derived, kernel::arch::x86_64::tss::interrupt_stack Stack>
@@ -259,7 +205,7 @@ private:
 
 public:
     static constexpr auto interrupt_stack = Stack;
-    static constexpr auto gate = exception_gate::INTERRUPT;
+    static constexpr auto gate = idt::gate_type::INTERRUPT;
 
     template <u8 Vector>
     static void handle(cpu::core this_core, exception_frame &frame)
@@ -268,7 +214,7 @@ public:
 
         const u64 stack_top = tss::core_component::of(this_core).interrupt_stack_top(Stack);
 
-        validate_handler_vector(frame, Vector);
+        validate_exception_frame(frame, Vector);
 
         auto fatal_dump = panic_frame_from(frame);
 
@@ -304,120 +250,31 @@ struct machine_check_exception_type
     static constexpr const char *fatal_reason = "machine check";
 };
 
-template <u8 Vector, typename ExceptionType>
-struct exception_descriptor {
-    static constexpr auto vector = Vector;
-    using type = ExceptionType;
-
-    static constexpr auto interrupt_stack = type::interrupt_stack;
-    static constexpr auto gate = type::gate;
-
-    static void handle(cpu::core this_core, exception_frame &frame)
-    {
-        type::template handle<Vector>(this_core, frame);
-    }
-};
-
-template <u8 Vector>
-struct exception_descriptor_for_vector;
-
-#define DOOM_OS_DECLARE_EXCEPTION_DESCRIPTOR(vector_id, exception_type) \
-    template <>                                                         \
-    struct exception_descriptor_for_vector<vector_id>                   \
-        : exception_descriptor<vector_id, exception_type> {};
-
-DOOM_OS_CPU_EXCEPTION_VECTORS(DOOM_OS_DECLARE_EXCEPTION_DESCRIPTOR)
-
-#undef DOOM_OS_DECLARE_EXCEPTION_DESCRIPTOR
-
-#define DOOM_OS_DEFINE_WEAK_EXCEPTION_HANDLER(vector_id, exception_type)      \
-    extern "C" [[gnu::weak]] void DOOM_OS_EXCEPTION_HANDLER_SYMBOL(           \
-        vector_id)(cpu::core this_core, exception_frame & frame);             \
-                                                                              \
-    extern "C" void DOOM_OS_EXCEPTION_HANDLER_SYMBOL(                         \
-        vector_id)(cpu::core this_core, exception_frame & frame)              \
-    {                                                                         \
-        exception_descriptor_for_vector<vector_id>::handle(this_core, frame); \
+#define DOOM_OS_DEFINE_DEFAULT_HANDLER(name, vector, type)                     \
+    extern "C" [[gnu::weak]] void DOOM_OS_EXCEPTION_HANDLER_SYMBOL(            \
+        name)(cpu::core this_core, exception_frame & frame, void *);           \
+                                                                               \
+    extern "C" void DOOM_OS_EXCEPTION_HANDLER_SYMBOL(                          \
+        name)(cpu::core this_core, exception_frame & frame, void * /*unused*/) \
+    {                                                                          \
+        type::handle<vector>(this_core, frame);                                \
     }
 
-DOOM_OS_CPU_EXCEPTION_VECTORS(DOOM_OS_DEFINE_WEAK_EXCEPTION_HANDLER)
+DOOM_OS_CPU_EXCEPTIONS(DOOM_OS_DEFINE_DEFAULT_HANDLER)
 
-#undef DOOM_OS_DEFINE_WEAK_EXCEPTION_HANDLER
+#undef DOOM_OS_DEFINE_DEFAULT_HANDLER
 
-struct exception_handler_table {
-    kernel::core::utils::array<exception_handler, CPU_EXCEPTION_COUNT> entries{};
-
-    constexpr exception_handler operator[](const usize vector) const
-    {
-        return entries[vector];
-    }
-};
-
-using exception_vector_sequence = std::make_index_sequence<CPU_EXCEPTION_COUNT>;
-
-#define DOOM_OS_EXCEPTION_HANDLER_ENTRY(vector, exception_type) \
-    DOOM_OS_EXCEPTION_HANDLER_SYMBOL(vector),
-
-static constexpr exception_handler_table EXCEPTION_HANDLERS{
-    {DOOM_OS_CPU_EXCEPTION_VECTORS(DOOM_OS_EXCEPTION_HANDLER_ENTRY)}};
-
-#undef DOOM_OS_EXCEPTION_HANDLER_ENTRY
-
-template <usize Vector>
-static constexpr u8 ist_for_vector()
+kernel::init::init_result component::bind_vectors()
 {
-    using descriptor = exception_descriptor_for_vector<Vector as(u8)>;
+#define DOOM_OS_BIND_EXCEPTION(name, vector, type)            \
+    idt::set_gate(vector, type::gate, type::interrupt_stack); \
+    idt::bind(vector, DOOM_OS_EXCEPTION_HANDLER_SYMBOL(name));
 
-    return descriptor::interrupt_stack as(u8);
-}
+    DOOM_OS_CPU_EXCEPTIONS(DOOM_OS_BIND_EXCEPTION)
 
-template <usize Vector>
-static void describe_exception_gate(kernel::arch::x86_64::idt::gate_table &gates)
-{
-    constexpr auto vector = Vector as(u8);
-    constexpr auto                 ist = ist_for_vector<Vector>();
-    const auto                     entry_point = x86_64_exception_stub_table[Vector];
-    using descriptor = exception_descriptor_for_vector<vector>;
+#undef DOOM_OS_BIND_EXCEPTION
 
-    if constexpr (descriptor::gate == exception_gate::TRAP) {
-        gates.set_trap_gate(vector, entry_point, ist);
-    } else {
-        gates.set_interrupt_gate(vector, entry_point, ist);
-    }
-}
-
-template <usize... Vectors>
-static void describe_exception_gates(
-    kernel::arch::x86_64::idt::gate_table &gates, std::index_sequence<Vectors...> /*unused*/)
-{
-    (describe_exception_gate<Vectors>(gates), ...);
-}
-
-kernel::init::init_result component::describe_gates(kernel::arch::x86_64::idt::gate_table &gates)
-{
-    describe_exception_gates(gates, exception_vector_sequence{});
     return kernel::core::Ok();
 }
 
-#undef DOOM_OS_CPU_EXCEPTION_VECTORS
-
 }  // namespace kernel::arch::x86_64::exceptions
-
-extern "C" void x86_64_exception_dispatch(kernel::arch::x86_64::trap::frame *frame)
-{
-    using namespace kernel::arch::x86_64;
-
-    asm volatile("cli" ::: "memory");
-
-    if (frame == nullptr)
-        KPANIC("exception dispatch received null frame");
-
-    exceptions::validate_exception_frame(*frame);
-
-    const auto vector = frame->vector as(kernel::core::u8);
-    const auto                        handler = exceptions::EXCEPTION_HANDLERS[vector];
-    if (handler == nullptr)
-        KPANIC("[exception] missing handler vector={}", vector);
-
-    handler(cpu::core{cpu::current_core()}, *frame);
-}

@@ -6,6 +6,7 @@
 #include "kernel/core/cast.hpp"
 #include "kernel/core/types.hpp"
 #include "kernel/init/component.hpp"
+#include "kernel/irq/irq.hpp"
 
 namespace kernel::arch::x86_64::lapic {
 
@@ -60,8 +61,6 @@ enum class reg : u32 {
     return (reg::irr_base as(u32) + (index * 0x10)) as(reg);
 }
 
-inline constexpr u8 SPURIOUS_VECTOR = 0xFF;  // the IRQ layer keeps it free
-
 inline constexpr u32 SVR_APIC_ENABLE = 1 << 8;
 inline constexpr u32 LVT_MASKED = 1 << 16;
 inline constexpr u32 LVT_TIMER_PERIODIC = 1 << 17;
@@ -73,7 +72,8 @@ inline constexpr u32 ICR_STATUS_PENDING = 1 << 12;
 kernel::init::init_result init_core();
 
 struct component : kernel::init::component<
-                       component, kernel::init::no_resource, kernel::arch::x86_64::mmu::component> {
+                       component, kernel::init::no_resource, kernel::arch::x86_64::mmu::component,
+                       kernel::irq::component> {
     static constexpr const char *name = "LAPIC";
 
     static kernel::init::init_result init_lapic();

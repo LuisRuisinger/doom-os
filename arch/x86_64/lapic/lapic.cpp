@@ -22,6 +22,8 @@ using kernel::sync::atomic;
 
 static_assert(cpu::MAX_CORE_COUNT <= 64, "m_online has one bit per core");
 
+constexpr u8 SPURIOUS_VECTOR = 0xFF;
+
 vaddr_t m_base{};
 
 constinit array<u32, cpu::MAX_CORE_COUNT> m_ids{};  // by logical id, set once the core is online
@@ -60,10 +62,9 @@ kernel::init::init_result component::init_lapic()
         return kernel::init::init_error::CAPACITY_EXCEEDED;
     };
 
-    m_error =
-        KTRY(kernel::irq::request(15, on_error, nullptr, "lapic-error").map_err(to_init_error));
+    kernel::irq::set_eoi(eoi);
 
-    // Not a real interrupt, so it gets no EOI.
+    // First, so that the vector is still free. Not a real interrupt, so it gets no EOI.
     m_spurious = KTRY(
         kernel::irq::reserve(
             SPURIOUS_VECTOR,
@@ -72,6 +73,9 @@ kernel::init::init_result component::init_lapic()
             "lapic-spurious",
             kernel::irq::eoi::NONE)
             .map_err(to_init_error));
+
+    m_error =
+        KTRY(kernel::irq::request(15, on_error, nullptr, "lapic-error").map_err(to_init_error));
 
     return kernel::core::Ok();
 }
